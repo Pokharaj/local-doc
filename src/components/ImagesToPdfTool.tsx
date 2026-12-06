@@ -18,7 +18,13 @@ import type {
   ToolWorkspaceProps,
 } from '../types';
 import { createUid, downloadBlob, formatBytes, sanitizePdfFilename } from '../utils/format';
-import { getImageDimensions } from '../utils/imageProcessing';
+import {
+  decodeImagePreviewUrl,
+  IMAGE_INPUT_ACCEPT_ATTR,
+  isHeicFile,
+  isSupportedImageInputFile,
+  isTiffFile,
+} from '../utils/imageConverter';
 import { buildPdfFromImages, computePdfPageGeometry } from '../utils/pdf';
 import { DropZone } from './DropZone';
 import { ToolLayout } from './ToolLayout';
@@ -40,6 +46,7 @@ export const ImagesToPdfTool: React.FC<ToolWorkspaceProps> = ({
   const [margin, setMargin] = useState<MarginPreset>('small');
   const [filename, setFilename] = useState('images-merged');
 
+  const [decoding, setDecoding] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [progressText, setProgressText] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -58,37 +65,39 @@ export const ImagesToPdfTool: React.FC<ToolWorkspaceProps> = ({
 
   const handleFilesAdded = async (files: File[], notifyLoaded = false) => {
     setErrorMsg(null);
-    const imageFiles = files.filter(
-      (f) =>
-        f.type.startsWith('image/') ||
-        /\.(png|jpe?g|webp|bmp|gif|svg|avif)$/i.test(f.name),
-    );
+    const imageFiles = files.filter((f) => isSupportedImageInputFile(f));
     if (imageFiles.length === 0) {
-      const msg = 'Please drop valid image files (PNG, JPEG, WebP, BMP, GIF, or SVG).';
+      const msg =
+        'Please drop valid image files (PNG, JPEG, WebP, GIF, HEIC/HEIF, AVIF, BMP, TIFF, ICO, or SVG).';
       setErrorMsg(msg);
       onNotify(msg, 'error');
       return;
     }
 
+    setDecoding(true);
     const loaded: ImagePageItem[] = [];
-    for (const file of imageFiles) {
-      try {
-        const meta = await getImageDimensions(file);
-        urlsRef.current.add(meta.url);
-        loaded.push({
-          id: createUid(),
-          file,
-          name: file.name,
-          previewUrl: meta.url,
-          width: meta.width,
-          height: meta.height,
-          rotation: 0,
-        });
-      } catch {
-        const msg = `Could not decode "${file.name}". Skipping unsupported image.`;
-        setErrorMsg(msg);
-        onNotify(msg, 'error');
+    try {
+      for (const file of imageFiles) {
+        try {
+          const meta = await decodeImagePreviewUrl(file);
+          urlsRef.current.add(meta.url);
+          loaded.push({
+            id: createUid(),
+            file,
+            name: file.name,
+            previewUrl: meta.url,
+            width: meta.width,
+            height: meta.height,
+            rotation: 0,
+          });
+        } catch {
+          const msg = `Could not decode "${file.name}". Skipping unsupported image.`;
+          setErrorMsg(msg);
+          onNotify(msg, 'error');
+        }
       }
+    } finally {
+      setDecoding(false);
     }
 
     if (loaded.length > 0) {
@@ -163,7 +172,10 @@ export const ImagesToPdfTool: React.FC<ToolWorkspaceProps> = ({
         items.map((item) => ({
           src: item.previewUrl,
           rotation: item.rotation,
-          mimeHint: item.file.type,
+          mimeHint:
+            isHeicFile(item.file) || isTiffFile(item.file)
+              ? 'image/png'
+              : item.file.type,
         })),
         {
           pageSize,
@@ -379,12 +391,19 @@ export const ImagesToPdfTool: React.FC<ToolWorkspaceProps> = ({
     >
       <div className="space-y-5">
         <DropZone
-          accept="image/png,image/jpeg,image/webp,image/bmp,image/gif,image/svg+xml,image/*"
+          accept={IMAGE_INPUT_ACCEPT_ATTR}
           multiple
           compact={items.length > 0}
+          disabled={decoding}
           onFiles={(files) => void handleFilesAdded(files)}
-          title={items.length > 0 ? 'Add more images' : 'Drop images here to convert to PDF'}
-          subtitle="Supports PNG, JPEG, WebP, BMP, GIF, and SVG. Reorder, rotate, and customize page layout."
+          title={
+            decoding
+              ? 'Decoding images…'
+              : items.length > 0
+                ? 'Add more images'
+                : 'Drop images here to convert to PDF'
+          }
+          subtitle="Supports PNG, JPEG, WebP, GIF, HEIC/HEIF (iPhone), AVIF, BMP, TIFF, ICO, and SVG. Reorder, rotate, and customize page layout."
         />
 
         {errorMsg && (

@@ -6,6 +6,7 @@ import {
   encodeIcoFromPngBytes,
   getConvertedImageFilename,
   isHeicFile,
+  isSupportedImageInputFile,
   isTiffFile,
 } from '../imageConverterCore';
 
@@ -39,6 +40,31 @@ describe('isHeicFile', () => {
     expect(isHeicFile({ name: 'photo.bin', type: 'IMAGE/HEIF' })).toBe(true);
     expect(isHeicFile({ name: 'photo.jpg', type: 'image/jpeg' })).toBe(false);
     expect(isHeicFile({ name: 'scan.tiff', type: 'image/tiff' })).toBe(false);
+  });
+});
+
+describe('isSupportedImageInputFile', () => {
+  it('accepts GIF, HEIC/HEIF, AVIF, BMP, TIFF, ICO, SVG, PNG, JPEG, and WebP', () => {
+    for (const name of [
+      'anim.gif',
+      'iphone.HEIC',
+      'photo.heif',
+      'nextgen.avif',
+      'legacy.bmp',
+      'scan.tif',
+      'scan.tiff',
+      'favicon.ico',
+      'vector.svg',
+      'pic.webp',
+      'pic.png',
+      'pic.jpeg',
+    ]) {
+      expect(isSupportedImageInputFile({ name })).toBe(true);
+    }
+    expect(isSupportedImageInputFile({ name: 'doc.pdf', type: 'application/pdf' })).toBe(
+      false,
+    );
+    expect(isSupportedImageInputFile({ name: 'report.docx' })).toBe(false);
   });
 });
 

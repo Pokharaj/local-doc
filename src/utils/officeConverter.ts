@@ -2,6 +2,16 @@ import { renderAsync } from 'docx-preview';
 import html2canvas from 'html2canvas';
 import JSZip from 'jszip';
 import { PDFDocument } from 'pdf-lib';
+import {
+  classifyOfficeFile,
+  escapeHtml,
+  markdownToHtml,
+  parseOdfLengthToPx,
+  plainTextToHtml,
+  rtfToHtml,
+} from './officeFormatsCore';
+
+export * from './officeFormatsCore';
 
 export interface PptxTextRun {
   text: string;
@@ -576,6 +586,568 @@ export async function parsePptxFile(file: File): Promise<ParsedPptxDeck> {
     aspectRatio: slideW / slideH,
     slides,
   };
+}
+
+export type ParsedPresentationDeck =
+  | {
+      mode: 'elements';
+      aspectRatio: number;
+      slides: PptxSlideData[];
+    }
+  | {
+      mode: 'svg';
+      aspectRatio: number;
+      svgSlides: string[];
+    };
+
+function sanitizeUserHtml(rawHtml: string): string {
+  const doc = new DOMParser().parseFromString(rawHtml, 'text/html');
+  doc
+    .querySelectorAll('script, iframe, object, embed, link[rel="import"], meta')
+    .forEach((el) => el.remove());
+
+  doc.querySelectorAll('*').forEach((el) => {
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase();
+      const val = attr.value.trim().toLowerCase();
+      if (name.startsWith('on') || val.startsWith('javascript:')) {
+        el.removeAttribute(attr.name);
+      }
+    }
+  });
+
+  const bodyHtml = doc.body?.innerHTML || '';
+  const headStyles = Array.from(doc.head?.querySelectorAll('style') ?? [])
+    .map((s) => `<style data-office-export-style="true">${s.textContent || ''}</style>`)
+    .join('\n');
+  return `${headStyles}${bodyHtml}`;
+}
+
+function mountStyledDocumentSections(
+  bodyContainer: HTMLElement,
+  styleContainer: HTMLElement,
+  pagesHtml: string[],
+  extraCss = '',
+): void {
+  const baseCss = `
+    .localdoc-docx-wrapper {
+      background: transparent;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 20px;
+    }
+    section.localdoc-docx {
+      width: 794px;
+      min-height: 1123px;
+      background: #ffffff;
+      color: #111827;
+      padding: 64px 68px;
+      box-sizing: border-box;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.12);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 14px;
+      line-height: 1.6;
+      overflow-wrap: break-word;
+    }
+    section.localdoc-docx img {
+      max-width: 100%;
+      height: auto;
+    }
+    section.localdoc-docx table {
+      border-collapse: collapse;
+      width: 100%;
+      margin: 12px 0;
+    }
+    section.localdoc-docx th,
+    section.localdoc-docx td {
+      border: 1px solid #cbd5e1;
+      padding: 6px 8px;
+      text-align: left;
+    }
+    ${extraCss}
+  `;
+
+  styleContainer.innerHTML = `<style data-office-export-style="true">${baseCss}</style>`;
+  const wrapper = document.createElement('div');
+  wrapper.className = 'localdoc-docx-wrapper';
+
+  for (const html of pagesHtml) {
+    const section = document.createElement('section');
+    section.className = 'localdoc-docx';
+    section.innerHTML = html;
+    wrapper.appendChild(section);
+  }
+  bodyContainer.innerHTML = '';
+  bodyContainer.appendChild(wrapper);
+}
+
+async function renderOdtIntoElement(
+  file: File,
+  bodyContainer: HTMLElement,
+  styleContainer: HTMLElement,
+): Promise<void> {
+  const zip = await JSZip.loadAsync(await file.arrayBuffer());
+  const contentXml = await zip.file('content.xml')?.async('text');
+  if (!contentXml) {
+    throw new Error('Invalid ODT file: missing content.xml');
+  }
+
+  const doc = new DOMParser().parseFromString(contentXml, 'application/xml');
+  const mediaCache = new Map<string, string>();
+
+  const loadMediaDataUrl = async (href: string): Promise<string | null> => {
+    const cleanPath = href.replace(/^\.?\//, '');
+    if (mediaCache.has(cleanPath)) return mediaCache.get(cleanPath)!;
+    const entry = zip.file(cleanPath);
+    if (!entry) return null;
+    const b64 = await entry.async('base64');
+    const url = `data:${guessMimeFromPath(cleanPath)};base64,${b64}`;
+    mediaCache.set(cleanPath, url);
+    return url;
+  };
+
+  // Collect automatic text styles (bold/italic/underline/font-size)
+  const autoStyles = new Map<string, { bold?: boolean; italic?: boolean; underline?: boolean }>();
+  for (const styleEl of getElementsByLocalName(doc, 'style')) {
+    const name = styleEl.getAttribute('style:name');
+    if (!name) continue;
+    const textProps = findFirstByLocalName(styleEl, 'text-properties');
+    if (!textProps) continue;
+    autoStyles.set(name, {
+      bold: textProps.getAttribute('fo:font-weight') === 'bold',
+      italic: textProps.getAttribute('fo:font-style') === 'italic',
+      underline:
+        Boolean(textProps.getAttribute('style:text-underline-style')) &&
+        textProps.getAttribute('style:text-underline-style') !== 'none',
+    });
+  }
+
+  const renderInlineNodes = async (node: Element): Promise<string> => {
+    const chunks: string[] = [];
+    for (let i = 0; i < node.childNodes.length; i++) {
+      const child = node.childNodes[i];
+      if (child.nodeType === Node.TEXT_NODE) {
+        chunks.push(escapeHtml(child.textContent || ''));
+      } else if (child.nodeType === Node.ELEMENT_NODE) {
+        const el = child as Element;
+        if (el.localName === 's') {
+          const count = Math.max(1, Number(el.getAttribute('text:c')) || 1);
+          chunks.push('&nbsp;'.repeat(count));
+        } else if (el.localName === 'tab') {
+          chunks.push('&nbsp;&nbsp;&nbsp;&nbsp;');
+        } else if (el.localName === 'line-break') {
+          chunks.push('<br />');
+        } else if (el.localName === 'span') {
+          const stName = el.getAttribute('text:style-name') || '';
+          const st = autoStyles.get(stName);
+          const inner = await renderInlineNodes(el);
+          const css: string[] = [];
+          if (st?.bold) css.push('font-weight:700');
+          if (st?.italic) css.push('font-style:italic');
+          if (st?.underline) css.push('text-decoration:underline');
+          chunks.push(css.length ? `<span style="${css.join(';')}">${inner}</span>` : inner);
+        } else if (el.localName === 'a') {
+          const inner = await renderInlineNodes(el);
+          const href = el.getAttribute('xlink:href') || '#';
+          chunks.push(`<a href="${escapeHtml(href)}" style="color:#2563eb;text-decoration:underline;">${inner}</a>`);
+        } else if (el.localName === 'frame') {
+          const imgEl = findFirstByLocalName(el, 'image');
+          const href = imgEl?.getAttribute('xlink:href');
+          if (href) {
+            const dataUrl = await loadMediaDataUrl(href);
+            if (dataUrl) {
+              chunks.push(`<img src="${dataUrl}" alt="" style="max-width:100%;margin:8px 0;display:block;" />`);
+            }
+          }
+        } else {
+          chunks.push(await renderInlineNodes(el));
+        }
+      }
+    }
+    return chunks.join('');
+  };
+
+  const officeText = findFirstByLocalName(doc, 'text');
+  const htmlBlocks: string[] = [];
+  if (officeText) {
+    for (let i = 0; i < officeText.children.length; i++) {
+      const child = officeText.children[i];
+      if (child.localName === 'h') {
+        const level = Math.min(6, Math.max(1, Number(child.getAttribute('text:outline-level')) || 1));
+        const sizes = [24, 20, 17, 15, 14, 13];
+        const inner = await renderInlineNodes(child);
+        htmlBlocks.push(`<h${level} style="font-size:${sizes[level - 1]}px;font-weight:700;margin:14px 0 8px 0;">${inner}</h${level}>`);
+      } else if (child.localName === 'p') {
+        const inner = await renderInlineNodes(child);
+        htmlBlocks.push(`<p style="margin:0 0 10px 0;line-height:1.55;">${inner || '&nbsp;'}</p>`);
+      } else if (child.localName === 'list') {
+        const items: string[] = [];
+        for (const li of getDirectChildrenByLocalName(child, 'list-item')) {
+          const pNodes = getDirectChildrenByLocalName(li, 'p');
+          const inner = (await Promise.all(pNodes.map((p) => renderInlineNodes(p)))).join('<br />');
+          items.push(`<li style="margin:4px 0;">${inner}</li>`);
+        }
+        htmlBlocks.push(`<ul style="margin:6px 0 12px 22px;list-style:disc;">${items.join('')}</ul>`);
+      } else if (child.localName === 'table') {
+        const rowsHtml: string[] = [];
+        for (const tr of getDirectChildrenByLocalName(child, 'table-row')) {
+          const cellsHtml: string[] = [];
+          for (const tc of getDirectChildrenByLocalName(tr, 'table-cell')) {
+            const pNodes = getDirectChildrenByLocalName(tc, 'p');
+            const inner = (await Promise.all(pNodes.map((p) => renderInlineNodes(p)))).join('<br />');
+            cellsHtml.push(`<td>${inner}</td>`);
+          }
+          rowsHtml.push(`<tr>${cellsHtml.join('')}</tr>`);
+        }
+        htmlBlocks.push(`<table><tbody>${rowsHtml.join('')}</tbody></table>`);
+      }
+    }
+  }
+
+  mountStyledDocumentSections(bodyContainer, styleContainer, [
+    htmlBlocks.join('\n') || '<p>(Empty ODT document)</p>',
+  ]);
+}
+
+async function parseOdpFile(file: File): Promise<ParsedPresentationDeck> {
+  const zip = await JSZip.loadAsync(await file.arrayBuffer());
+  const contentXml = await zip.file('content.xml')?.async('text');
+  if (!contentXml) {
+    throw new Error('Invalid ODP file: missing content.xml');
+  }
+
+  const contentDoc = new DOMParser().parseFromString(contentXml, 'application/xml');
+  const stylesXml = await zip.file('styles.xml')?.async('text');
+
+  let slideW = 960;
+  let slideH = 540;
+  if (stylesXml) {
+    const stylesDoc = new DOMParser().parseFromString(stylesXml, 'application/xml');
+    const pageProps = findFirstByLocalName(stylesDoc, 'page-layout-properties');
+    if (pageProps) {
+      const wPx = parseOdfLengthToPx(pageProps.getAttribute('fo:page-width'), 0);
+      const hPx = parseOdfLengthToPx(pageProps.getAttribute('fo:page-height'), 0);
+      if (wPx > 100 && hPx > 100) {
+        slideW = wPx;
+        slideH = hPx;
+      }
+    }
+  }
+
+  const mediaCache = new Map<string, string>();
+  const loadMedia = async (href: string): Promise<string | null> => {
+    const clean = href.replace(/^\.?\//, '');
+    if (mediaCache.has(clean)) return mediaCache.get(clean)!;
+    const entry = zip.file(clean);
+    if (!entry) return null;
+    const b64 = await entry.async('base64');
+    const url = `data:${guessMimeFromPath(clean)};base64,${b64}`;
+    mediaCache.set(clean, url);
+    return url;
+  };
+
+  const slides: PptxSlideData[] = [];
+  const pages = getElementsByLocalName(contentDoc, 'page');
+
+  for (let i = 0; i < pages.length; i++) {
+    const pageEl = pages[i];
+    const elements: PptxElement[] = [];
+
+    for (const frame of getDirectChildrenByLocalName(pageEl, 'frame')) {
+      const x = parseOdfLengthToPx(frame.getAttribute('svg:x'), 40);
+      const y = parseOdfLengthToPx(frame.getAttribute('svg:y'), 40);
+      const w = parseOdfLengthToPx(frame.getAttribute('svg:width'), slideW * 0.8);
+      const h = parseOdfLengthToPx(frame.getAttribute('svg:height'), slideH * 0.25);
+
+      const xPct = (x / slideW) * 100;
+      const yPct = (y / slideH) * 100;
+      const wPct = Math.max(2, (w / slideW) * 100);
+      const hPct = Math.max(2, (h / slideH) * 100);
+
+      const imgEl = findFirstByLocalName(frame, 'image');
+      if (imgEl) {
+        const href = imgEl.getAttribute('xlink:href');
+        if (href) {
+          const dataUrl = await loadMedia(href);
+          if (dataUrl) {
+            elements.push({ kind: 'image', xPct, yPct, wPct, hPct, dataUrl });
+            continue;
+          }
+        }
+      }
+
+      const tblEl = findFirstByLocalName(frame, 'table');
+      if (tblEl) {
+        const rows: PptxTableCell[][] = [];
+        for (const tr of getDirectChildrenByLocalName(tblEl, 'table-row')) {
+          const cells: PptxTableCell[] = [];
+          for (const tc of getDirectChildrenByLocalName(tr, 'table-cell')) {
+            cells.push({
+              text: (tc.textContent || '').trim(),
+              fillColor: null,
+              bold: false,
+              color: '#111827',
+            });
+          }
+          if (cells.length > 0) rows.push(cells);
+        }
+        if (rows.length > 0) {
+          elements.push({ kind: 'table', xPct, yPct, wPct, hPct, rows });
+          continue;
+        }
+      }
+
+      const textBox = findFirstByLocalName(frame, 'text-box');
+      if (textBox) {
+        const presClass = frame.getAttribute('presentation:class');
+        const fontPt = presClass === 'title' ? 28 : presClass === 'subtitle' ? 18 : 15;
+        const paragraphs: PptxParagraph[] = [];
+
+        const collectParagraphs = (parent: Element, isList = false) => {
+          for (let c = 0; c < parent.children.length; c++) {
+            const child = parent.children[c];
+            if (child.localName === 'p' || child.localName === 'h') {
+              const txt = (child.textContent || '').trim();
+              if (!txt) continue;
+              paragraphs.push({
+                align: presClass === 'title' ? 'center' : 'left',
+                bullet: isList ? '•' : undefined,
+                runs: [
+                  {
+                    text: txt,
+                    bold: presClass === 'title' || child.localName === 'h',
+                    italic: false,
+                    underline: false,
+                    fontSizePt: fontPt,
+                    color: '#111827',
+                  },
+                ],
+              });
+            } else if (child.localName === 'list') {
+              for (const li of getDirectChildrenByLocalName(child, 'list-item')) {
+                collectParagraphs(li, true);
+              }
+            }
+          }
+        };
+
+        collectParagraphs(textBox);
+        if (paragraphs.length > 0) {
+          elements.push({
+            kind: 'shape',
+            xPct,
+            yPct,
+            wPct,
+            hPct,
+            fillColor: null,
+            strokeColor: null,
+            strokeWidthPx: 0,
+            borderRadiusPct: 0,
+            verticalAlign: presClass === 'title' ? 'middle' : 'top',
+            paragraphs,
+          });
+        }
+      }
+    }
+
+    slides.push({
+      index: i + 1,
+      backgroundColor: '#ffffff',
+      backgroundGradient: null,
+      elements,
+    });
+  }
+
+  return {
+    mode: 'elements',
+    aspectRatio: slideW / slideH,
+    slides,
+  };
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+async function parseLegacyPptFile(file: File): Promise<ParsedPresentationDeck> {
+  const [{ parsePpt, renderSlideSvg, createCanvasTextMeasurer }] = await Promise.all([
+    import('@file-viewer/ppt'),
+  ]);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const doc = parsePpt(bytes);
+  const measurer = createCanvasTextMeasurer(document);
+  const dataUrlCache = new Map<string, string>();
+
+  const svgSlides = doc.slides.map((_, idx) =>
+    renderSlideSvg(doc, idx, {
+      textLayout: 'measured',
+      textMeasurer: measurer,
+      assetUrl: (asset) => {
+        const cached = dataUrlCache.get(asset.id);
+        if (cached) return cached;
+        const url = `data:${asset.mimeType};base64,${uint8ToBase64(asset.bytes)}`;
+        dataUrlCache.set(asset.id, url);
+        return url;
+      },
+    }),
+  );
+
+  const aspectRatio =
+    doc.size.width > 0 && doc.size.height > 0
+      ? doc.size.width / doc.size.height
+      : 16 / 9;
+
+  return {
+    mode: 'svg',
+    aspectRatio,
+    svgSlides,
+  };
+}
+
+export async function parsePresentationFile(
+  file: File,
+): Promise<ParsedPresentationDeck> {
+  const classified = classifyOfficeFile(file.name);
+  if (!classified || classified.kind !== 'presentation') {
+    throw new Error(`Unsupported presentation format: ${file.name}`);
+  }
+
+  if (classified.format === 'ppt') {
+    return parseLegacyPptFile(file);
+  }
+  if (classified.format === 'odp') {
+    return parseOdpFile(file);
+  }
+
+  const deck = await parsePptxFile(file);
+  return {
+    mode: 'elements',
+    aspectRatio: deck.aspectRatio,
+    slides: deck.slides,
+  };
+}
+
+export async function renderDocumentIntoElement(
+  file: File,
+  bodyContainer: HTMLElement,
+  styleContainer: HTMLElement,
+): Promise<void> {
+  const classified = classifyOfficeFile(file.name);
+  if (!classified || classified.kind !== 'document') {
+    throw new Error(`Unsupported document format: ${file.name}`);
+  }
+
+  if (classified.format === 'docx') {
+    await renderDocxIntoElement(file, bodyContainer, styleContainer);
+    return;
+  }
+
+  if (classified.format === 'doc') {
+    const { parseMsDocToHtml, defaultMsDocCss } = await import('@file-viewer/doc');
+    const rendered = await parseMsDocToHtml(await file.arrayBuffer());
+    const pages =
+      rendered.layoutPages && rendered.layoutPages.length > 0
+        ? rendered.layoutPages.map((p) => p.html)
+        : [rendered.html];
+    mountStyledDocumentSections(
+      bodyContainer,
+      styleContainer,
+      pages,
+      `${defaultMsDocCss}\n${rendered.css || ''}`,
+    );
+    return;
+  }
+
+  if (classified.format === 'odt') {
+    await renderOdtIntoElement(file, bodyContainer, styleContainer);
+    return;
+  }
+
+  const text = await file.text();
+  if (classified.format === 'rtf') {
+    mountStyledDocumentSections(bodyContainer, styleContainer, [rtfToHtml(text)]);
+    return;
+  }
+  if (classified.format === 'markdown') {
+    mountStyledDocumentSections(bodyContainer, styleContainer, [markdownToHtml(text)]);
+    return;
+  }
+  if (classified.format === 'html') {
+    mountStyledDocumentSections(bodyContainer, styleContainer, [sanitizeUserHtml(text)]);
+    return;
+  }
+
+  // Plain text (.txt)
+  mountStyledDocumentSections(bodyContainer, styleContainer, [plainTextToHtml(text)], `
+    section.localdoc-docx {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12.5px;
+    }
+  `);
+}
+
+export async function exportSvgSlidesToPdf(
+  svgSlides: string[],
+  aspectRatio: number,
+  onProgress?: (current: number, total: number) => void,
+): Promise<Uint8Array> {
+  const pdfDoc = await PDFDocument.create();
+  pdfDoc.setCreator('PDF & Image Tools Presentation Converter');
+  pdfDoc.setProducer('PDF & Image Tools');
+
+  const pageWidthPt = 720;
+  const pageHeightPt = pageWidthPt / Math.max(0.5, aspectRatio);
+  const canvasW = 1440;
+  const canvasH = Math.max(100, Math.round(canvasW / Math.max(0.5, aspectRatio)));
+
+  for (let i = 0; i < svgSlides.length; i++) {
+    onProgress?.(i + 1, svgSlides.length);
+    const svgBlob = new Blob([svgSlides[i]], {
+      type: 'image/svg+xml;charset=utf-8',
+    });
+    const svgUrl = URL.createObjectURL(svgBlob);
+
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Failed to render presentation slide SVG'));
+        el.src = svgUrl;
+      });
+
+      const canvas = document.createElement('canvas');
+      canvas.width = canvasW;
+      canvas.height = canvasH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas 2D context unavailable');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvasW, canvasH);
+      ctx.drawImage(img, 0, 0, canvasW, canvasH);
+
+      const jpgBlob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob(
+          (b) => (b ? resolve(b) : reject(new Error('Slide JPEG encoding failed'))),
+          'image/jpeg',
+          0.92,
+        );
+      });
+      const bytes = new Uint8Array(await jpgBlob.arrayBuffer());
+      const jpg = await pdfDoc.embedJpg(bytes);
+      const page = pdfDoc.addPage([pageWidthPt, pageHeightPt]);
+      page.drawImage(jpg, { x: 0, y: 0, width: pageWidthPt, height: pageHeightPt });
+    } finally {
+      URL.revokeObjectURL(svgUrl);
+    }
+  }
+
+  return pdfDoc.save({ useObjectStreams: true });
 }
 
 /**

@@ -20,11 +20,14 @@ import {
   replaceExtension,
 } from '../utils/format';
 import {
+  classifyOfficeFile,
   exportDocxContainerToPdf,
   exportSlideNodesToPdf,
-  parsePptxFile,
-  renderDocxIntoElement,
-  type ParsedPptxDeck,
+  exportSvgSlidesToPdf,
+  OFFICE_ACCEPT_ATTR,
+  parsePresentationFile,
+  renderDocumentIntoElement,
+  type ParsedPresentationDeck,
   type PptxSlideData,
 } from '../utils/officeConverter';
 import { DropZone } from './DropZone';
@@ -33,7 +36,8 @@ import { ToolLayout } from './ToolLayout';
 interface OfficeQueueItem {
   id: string;
   file: File;
-  kind: 'docx' | 'pptx';
+  kind: 'document' | 'presentation';
+  extLabel: string;
   pdfBlob: Blob | null;
   pdfName: string;
   error: string | null;
@@ -218,7 +222,7 @@ export const OfficeToPdfTool: React.FC<ToolWorkspaceProps> = ({
   const [warning, setWarning] = useState<string | null>(null);
 
   const [previewLoading, setPreviewLoading] = useState(false);
-  const [pptxDeck, setPptxDeck] = useState<ParsedPptxDeck | null>(null);
+  const [deck, setDeck] = useState<ParsedPresentationDeck | null>(null);
   const [converting, setConverting] = useState(false);
   const [progressText, setProgressText] = useState<string | null>(null);
 
@@ -237,21 +241,13 @@ export const OfficeToPdfTool: React.FC<ToolWorkspaceProps> = ({
     const rejected: string[] = [];
 
     for (const file of files) {
-      const lower = file.name.toLowerCase();
-      if (lower.endsWith('.docx')) {
+      const classified = classifyOfficeFile(file.name);
+      if (classified) {
         valid.push({
           id: createUid(),
           file,
-          kind: 'docx',
-          pdfBlob: null,
-          pdfName: replaceExtension(file.name, '.pdf'),
-          error: null,
-        });
-      } else if (lower.endsWith('.pptx')) {
-        valid.push({
-          id: createUid(),
-          file,
-          kind: 'pptx',
+          kind: classified.kind,
+          extLabel: classified.extLabel,
           pdfBlob: null,
           pdfName: replaceExtension(file.name, '.pdf'),
           error: null,
@@ -262,7 +258,7 @@ export const OfficeToPdfTool: React.FC<ToolWorkspaceProps> = ({
     }
 
     if (rejected.length > 0) {
-      const msg = `Skipped unsupported file(s): ${rejected.join(', ')}. Only modern .docx and .pptx files are supported in-browser.`;
+      const msg = `Skipped unsupported file(s): ${rejected.join(', ')}. Supported: DOCX, DOC, ODT, RTF, MD, TXT, HTML, PPTX, PPT, ODP, PPSX.`;
       setWarning(msg);
       onNotify(msg, 'error');
     }
@@ -274,7 +270,7 @@ export const OfficeToPdfTool: React.FC<ToolWorkspaceProps> = ({
       }
       if (notifyLoaded) {
         onNotify(
-          `Loaded ${valid.length} Office document${valid.length === 1 ? '' : 's'}.`,
+          `Loaded ${valid.length} document${valid.length === 1 ? '' : 's'}.`,
           'info',
         );
       }
@@ -294,28 +290,28 @@ export const OfficeToPdfTool: React.FC<ToolWorkspaceProps> = ({
     let cancelled = false;
     const renderPreview = async () => {
       if (!activeItem) {
-        setPptxDeck(null);
+        setDeck(null);
         if (docxBodyRef.current) docxBodyRef.current.innerHTML = '';
         if (docxStyleRef.current) docxStyleRef.current.innerHTML = '';
         return;
       }
 
       setPreviewLoading(true);
-      setPptxDeck(null);
+      setDeck(null);
       try {
-        if (activeItem.kind === 'docx') {
+        if (activeItem.kind === 'document') {
           if (docxBodyRef.current && docxStyleRef.current) {
-            await renderDocxIntoElement(
+            await renderDocumentIntoElement(
               activeItem.file,
               docxBodyRef.current,
               docxStyleRef.current,
             );
           }
         } else {
-          const deck = await parsePptxFile(activeItem.file);
+          const parsedDeck = await parsePresentationFile(activeItem.file);
           if (!cancelled) {
             pptxSlideRefs.current = [];
-            setPptxDeck(deck);
+            setDeck(parsedDeck);
           }
         }
       } catch (err) {
@@ -344,18 +340,26 @@ export const OfficeToPdfTool: React.FC<ToolWorkspaceProps> = ({
     setProgressText('Preparing pages...');
     try {
       let pdfBytes: Uint8Array;
-      if (activeItem.kind === 'docx') {
+      if (activeItem.kind === 'document') {
         if (!docxBodyRef.current) throw new Error('Document preview not ready');
         pdfBytes = await exportDocxContainerToPdf(docxBodyRef.current, (c, t) =>
           setProgressText(`Rendering page ${c}/${t}...`),
         );
       } else {
-        if (!pptxDeck) throw new Error('Slides not parsed yet');
-        const nodes = pptxSlideRefs.current.filter((n): n is HTMLDivElement => Boolean(n));
-        if (nodes.length === 0) throw new Error('No slide elements to export');
-        pdfBytes = await exportSlideNodesToPdf(nodes, pptxDeck.aspectRatio, (c, t) =>
-          setProgressText(`Rendering slide ${c}/${t}...`),
-        );
+        if (!deck) throw new Error('Slides not parsed yet');
+        if (deck.mode === 'svg') {
+          pdfBytes = await exportSvgSlidesToPdf(
+            deck.svgSlides,
+            deck.aspectRatio,
+            (c, t) => setProgressText(`Rendering slide ${c}/${t}...`),
+          );
+        } else {
+          const nodes = pptxSlideRefs.current.filter((n): n is HTMLDivElement => Boolean(n));
+          if (nodes.length === 0) throw new Error('No slide elements to export');
+          pdfBytes = await exportSlideNodesToPdf(nodes, deck.aspectRatio, (c, t) =>
+            setProgressText(`Rendering slide ${c}/${t}...`),
+          );
+        }
       }
 
       const blob = new Blob([pdfBytes], { type: 'application/pdf' });
@@ -412,15 +416,18 @@ export const OfficeToPdfTool: React.FC<ToolWorkspaceProps> = ({
         }
 
         if (item.id === activeItem?.id) {
-          // Reuse already-rendered preview
           let pdfBytes: Uint8Array;
-          if (item.kind === 'docx' && docxBodyRef.current) {
+          if (item.kind === 'document' && docxBodyRef.current) {
             pdfBytes = await exportDocxContainerToPdf(docxBodyRef.current);
-          } else if (item.kind === 'pptx' && pptxDeck) {
-            const nodes = pptxSlideRefs.current.filter((n): n is HTMLDivElement =>
-              Boolean(n),
-            );
-            pdfBytes = await exportSlideNodesToPdf(nodes, pptxDeck.aspectRatio);
+          } else if (item.kind === 'presentation' && deck) {
+            if (deck.mode === 'svg') {
+              pdfBytes = await exportSvgSlidesToPdf(deck.svgSlides, deck.aspectRatio);
+            } else {
+              const nodes = pptxSlideRefs.current.filter((n): n is HTMLDivElement =>
+                Boolean(n),
+              );
+              pdfBytes = await exportSlideNodesToPdf(nodes, deck.aspectRatio);
+            }
           } else {
             continue;
           }
@@ -429,9 +436,9 @@ export const OfficeToPdfTool: React.FC<ToolWorkspaceProps> = ({
           setQueue((prev) =>
             prev.map((q) => (q.id === item.id ? { ...q, pdfBlob: blob } : q)),
           );
-        } else if (item.kind === 'docx') {
+        } else if (item.kind === 'document') {
           if (!hiddenDocxBodyRef.current || !hiddenDocxStyleRef.current) continue;
-          await renderDocxIntoElement(
+          await renderDocumentIntoElement(
             item.file,
             hiddenDocxBodyRef.current,
             hiddenDocxStyleRef.current,
@@ -443,20 +450,34 @@ export const OfficeToPdfTool: React.FC<ToolWorkspaceProps> = ({
             prev.map((q) => (q.id === item.id ? { ...q, pdfBlob: blob } : q)),
           );
         } else {
-          // Switch preview to PPTX temporarily or render offscreen via active selection
-          setSelectedId(item.id);
-          await new Promise((r) => setTimeout(r, 350));
-          const nodes = pptxSlideRefs.current.filter((n): n is HTMLDivElement =>
-            Boolean(n),
-          );
-          const deck = await parsePptxFile(item.file);
-          if (nodes.length > 0) {
-            const pdfBytes = await exportSlideNodesToPdf(nodes, deck.aspectRatio);
+          const parsedDeck = await parsePresentationFile(item.file);
+          if (parsedDeck.mode === 'svg') {
+            const pdfBytes = await exportSvgSlidesToPdf(
+              parsedDeck.svgSlides,
+              parsedDeck.aspectRatio,
+            );
             const blob = new Blob([pdfBytes], { type: 'application/pdf' });
             entries.push({ name: item.pdfName, blob });
             setQueue((prev) =>
               prev.map((q) => (q.id === item.id ? { ...q, pdfBlob: blob } : q)),
             );
+          } else {
+            setSelectedId(item.id);
+            await new Promise((r) => setTimeout(r, 350));
+            const nodes = pptxSlideRefs.current.filter((n): n is HTMLDivElement =>
+              Boolean(n),
+            );
+            if (nodes.length > 0) {
+              const pdfBytes = await exportSlideNodesToPdf(
+                nodes,
+                parsedDeck.aspectRatio,
+              );
+              const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+              entries.push({ name: item.pdfName, blob });
+              setQueue((prev) =>
+                prev.map((q) => (q.id === item.id ? { ...q, pdfBlob: blob } : q)),
+              );
+            }
           }
         }
       }
@@ -503,27 +524,33 @@ export const OfficeToPdfTool: React.FC<ToolWorkspaceProps> = ({
               <div
                 className={[
                   'w-9 h-9 rounded-lg flex items-center justify-center shrink-0',
-                  activeItem.kind === 'docx'
-                    ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400'
-                    : 'bg-orange-100 dark:bg-orange-900/40 text-orange-600 dark:text-orange-400',
-                ].join(' ')}
-              >
-                {activeItem.kind === 'docx' ? (
-                  <FileText className="w-4 h-4" />
-                ) : (
-                  <Presentation className="w-4 h-4" />
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold truncate" title={activeItem.file.name}>
-                  {activeItem.file.name}
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  {activeItem.kind.toUpperCase()} • {formatBytes(activeItem.file.size)}
-                  {activeItem.kind === 'pptx' && pptxDeck
-                    ? ` • ${pptxDeck.slides.length} slide${pptxDeck.slides.length === 1 ? '' : 's'}`
-                    : ''}
-                </p>
+                activeItem.kind === 'document'
+                  ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400'
+                  : 'bg-orange-100 dark:bg-orange-900/40 text-orange-600 dark:text-orange-400',
+              ].join(' ')}
+            >
+              {activeItem.kind === 'document' ? (
+                <FileText className="w-4 h-4" />
+              ) : (
+                <Presentation className="w-4 h-4" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold truncate" title={activeItem.file.name}>
+                {activeItem.file.name}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                {activeItem.extLabel} • {formatBytes(activeItem.file.size)}
+                {activeItem.kind === 'presentation' && deck
+                  ? ` • ${
+                      deck.mode === 'svg' ? deck.svgSlides.length : deck.slides.length
+                    } slide${
+                      (deck.mode === 'svg' ? deck.svgSlides.length : deck.slides.length) === 1
+                        ? ''
+                        : 's'
+                    }`
+                  : ''}
+              </p>
               </div>
             </div>
 
@@ -546,8 +573,12 @@ export const OfficeToPdfTool: React.FC<ToolWorkspaceProps> = ({
           </div>
         ) : (
           <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-3.5 text-xs text-slate-500 dark:text-slate-400">
-            Drop a <code className="font-mono">.docx</code> or{' '}
-            <code className="font-mono">.pptx</code> file to inspect and export it as PDF.
+            Drop any Word document (<code className="font-mono">.docx</code>,{' '}
+            <code className="font-mono">.doc</code>, <code className="font-mono">.odt</code>,{' '}
+            <code className="font-mono">.rtf</code>, <code className="font-mono">.md</code>) or
+            Presentation (<code className="font-mono">.pptx</code>,{' '}
+            <code className="font-mono">.ppt</code>, <code className="font-mono">.odp</code>,{' '}
+            <code className="font-mono">.ppsx</code>) to preview and export as PDF.
           </div>
         )}
       </div>
@@ -620,7 +651,7 @@ export const OfficeToPdfTool: React.FC<ToolWorkspaceProps> = ({
       inspectorTitle="Document Export"
       inspectorSummary={
         activeItem
-          ? `${activeItem.kind.toUpperCase()} • ${queue.length} file${queue.length === 1 ? '' : 's'}`
+          ? `${activeItem.extLabel} • ${queue.length} file${queue.length === 1 ? '' : 's'}`
           : 'No files'
       }
       inspector={inspectorContent}
@@ -630,25 +661,29 @@ export const OfficeToPdfTool: React.FC<ToolWorkspaceProps> = ({
         <div className="flex items-start gap-2.5 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 px-4 py-3 text-xs text-blue-800 dark:text-blue-200">
           <Info className="w-4 h-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
           <p>
-            <span className="font-semibold">100% Client-Side Office Renderer:</span>{' '}
-            Your <code className="font-mono">.docx</code> and{' '}
-            <code className="font-mono">.pptx</code> files are parsed and rendered locally in
-            your browser with live preview before PDF export. Complex custom fonts, SmartArt,
-            or animations use best-effort layout rendering.
+            <span className="font-semibold">100% Client-Side Document & Slide Renderer:</span>{' '}
+            Supports Word &amp; text formats (<code className="font-mono">.docx</code>,{' '}
+            <code className="font-mono">.doc</code>, <code className="font-mono">.docm</code>,{' '}
+            <code className="font-mono">.odt</code>, <code className="font-mono">.rtf</code>,{' '}
+            <code className="font-mono">.md</code>, <code className="font-mono">.txt</code>,{' '}
+            <code className="font-mono">.html</code>) and Presentations (
+            <code className="font-mono">.pptx</code>, <code className="font-mono">.ppt</code>,{' '}
+            <code className="font-mono">.ppsx</code>, <code className="font-mono">.odp</code>)
+            locally in your browser with live preview before PDF export.
           </p>
         </div>
 
         <DropZone
-          accept=".docx,.pptx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation"
+          accept={OFFICE_ACCEPT_ATTR}
           multiple
           compact={queue.length > 0}
           onFiles={(files) => handleFilesAdded(files)}
           title={
             queue.length > 0
-              ? 'Add more DOCX or PPTX files'
-              : 'Drop DOCX or PPTX files here to convert to PDF'
+              ? 'Add more Word or Presentation files'
+              : 'Drop any Word document or Presentation file here'
           }
-          subtitle="Supports batch conversion of Word (.docx) and PowerPoint (.pptx) files."
+          subtitle="Word: DOCX, DOC, DOCM, ODT, RTF, MD, TXT, HTML • Presentations: PPTX, PPT, PPSX, ODP, POTX"
         />
 
         {warning && (
@@ -702,12 +737,12 @@ export const OfficeToPdfTool: React.FC<ToolWorkspaceProps> = ({
                         <div
                           className={[
                             'w-9 h-9 rounded-lg flex items-center justify-center shrink-0',
-                            item.kind === 'docx'
+                            item.kind === 'document'
                               ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400'
                               : 'bg-orange-100 dark:bg-orange-900/40 text-orange-600 dark:text-orange-400',
                           ].join(' ')}
                         >
-                          {item.kind === 'docx' ? (
+                          {item.kind === 'document' ? (
                             <FileText className="w-4 h-4" />
                           ) : (
                             <Presentation className="w-4 h-4" />
@@ -716,7 +751,7 @@ export const OfficeToPdfTool: React.FC<ToolWorkspaceProps> = ({
                         <div className="min-w-0">
                           <p className="text-xs font-semibold truncate">{item.file.name}</p>
                           <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                            <span className="uppercase font-medium">{item.kind}</span>
+                            <span className="uppercase font-medium">{item.extLabel}</span>
                             <span>•</span>
                             <span>{formatBytes(item.file.size)}</span>
                             {item.pdfBlob && (
@@ -755,9 +790,12 @@ export const OfficeToPdfTool: React.FC<ToolWorkspaceProps> = ({
                     Live Preview: {activeItem.file.name}
                   </h3>
                 </div>
-                {pptxDeck && activeItem.kind === 'pptx' && (
+                {deck && activeItem.kind === 'presentation' && (
                   <span className="text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0">
-                    {pptxDeck.slides.length} slide{pptxDeck.slides.length === 1 ? '' : 's'}
+                    {deck.mode === 'svg' ? deck.svgSlides.length : deck.slides.length} slide
+                    {(deck.mode === 'svg' ? deck.svgSlides.length : deck.slides.length) === 1
+                      ? ''
+                      : 's'}
                   </span>
                 )}
               </div>
@@ -778,10 +816,10 @@ export const OfficeToPdfTool: React.FC<ToolWorkspaceProps> = ({
                   </div>
                 )}
 
-                {/* DOCX container always mounted when docx selected */}
+                {/* Document container mounted when Word/text document selected */}
                 <div
                   className={
-                    activeItem.kind === 'docx'
+                    activeItem.kind === 'document'
                       ? 'flex justify-center'
                       : 'hidden'
                   }
@@ -793,30 +831,42 @@ export const OfficeToPdfTool: React.FC<ToolWorkspaceProps> = ({
                   />
                 </div>
 
-                {/* PPTX slides stack */}
-                {activeItem.kind === 'pptx' && pptxDeck && (
+                {/* Presentation slides stack (elements or SVG) */}
+                {activeItem.kind === 'presentation' && deck && (
                   <div className="flex flex-col items-center gap-5">
-                    {pptxDeck.slides.map((slide, sIdx) => (
-                      <div key={slide.index} className="space-y-1.5 max-w-full">
-                        <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400 px-1">
-                          <span>Slide {slide.index}</span>
-                        </div>
-                        <div className="rounded-lg overflow-hidden shadow-md border border-slate-300 dark:border-slate-800 max-w-full overflow-x-auto">
-                          <div
-                            ref={(el) => {
-                              pptxSlideRefs.current[sIdx] = el;
-                            }}
-                            style={{ width: 'fit-content' }}
-                          >
-                            <SlideCanvas
-                              slide={slide}
-                              aspectRatio={pptxDeck.aspectRatio}
-                              widthPx={760}
+                    {deck.mode === 'elements'
+                      ? deck.slides.map((slide, sIdx) => (
+                          <div key={slide.index} className="space-y-1.5 max-w-full">
+                            <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400 px-1">
+                              <span>Slide {slide.index}</span>
+                            </div>
+                            <div className="rounded-lg overflow-hidden shadow-md border border-slate-300 dark:border-slate-800 max-w-full overflow-x-auto">
+                              <div
+                                ref={(el) => {
+                                  pptxSlideRefs.current[sIdx] = el;
+                                }}
+                                style={{ width: 'fit-content' }}
+                              >
+                                <SlideCanvas
+                                  slide={slide}
+                                  aspectRatio={deck.aspectRatio}
+                                  widthPx={760}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        ))
+                      : deck.svgSlides.map((svgStr, sIdx) => (
+                          <div key={sIdx} className="space-y-1.5 max-w-full">
+                            <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400 px-1">
+                              <span>Slide {sIdx + 1}</span>
+                            </div>
+                            <div
+                              className="rounded-lg overflow-hidden shadow-md border border-slate-300 dark:border-slate-800 bg-white max-w-full overflow-x-auto [&_svg]:w-[760px] [&_svg]:h-auto [&_svg]:block"
+                              dangerouslySetInnerHTML={{ __html: svgStr }}
                             />
                           </div>
-                        </div>
-                      </div>
-                    ))}
+                        ))}
                   </div>
                 )}
               </div>

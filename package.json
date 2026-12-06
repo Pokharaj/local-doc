@@ -11,6 +11,8 @@
   },
   "dependencies": {
     "@cantoo/pdf-lib": "^2.11.1",
+    "@file-viewer/doc": "^3.3.7",
+    "@file-viewer/ppt": "^1.0.2",
     "docx-preview": "^0.3.7",
     "gifenc": "^1.0.3",
     "heic2any": "^0.0.4",

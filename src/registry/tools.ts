@@ -12,6 +12,7 @@ import {
   ScanText,
   Scissors,
 } from 'lucide-react';
+import { isOfficeDocumentExtension } from '../utils/officeFormatsCore';
 import type { ToolCategory, ToolId } from '../types';
 
 export type AcceptedFileKind = 'image' | 'pdf' | 'office';
@@ -78,26 +79,64 @@ export const TOOLS: ToolMeta[] = [
     category: 'create',
     label: 'Images to PDF',
     shortLabel: 'Images to PDF',
-    description: 'Combine PNG, JPEG, WebP, or SVG images into a single PDF',
+    description: 'Combine PNG, JPEG, WebP, GIF, HEIC/HEIF, AVIF, BMP, TIFF, ICO & SVG into a PDF',
     icon: Images,
     accentBg: 'bg-indigo-500/10 dark:bg-indigo-400/10',
     accentText: 'text-indigo-600 dark:text-indigo-400',
     acceptsKinds: ['image'],
-    acceptsLabel: 'PNG, JPG, WebP, SVG',
-    keywords: ['image', 'photo', 'png', 'jpg', 'jpeg', 'webp', 'svg', 'combine', 'pdf'],
+    acceptsLabel: 'HEIC, PNG, JPG, GIF…',
+    keywords: [
+      'image',
+      'photo',
+      'png',
+      'jpg',
+      'jpeg',
+      'webp',
+      'gif',
+      'heic',
+      'heif',
+      'avif',
+      'bmp',
+      'tiff',
+      'ico',
+      'svg',
+      'combine',
+      'pdf',
+    ],
   },
   {
     id: 'office',
     category: 'convert',
-    label: 'DOCX / PPTX to PDF',
+    label: 'Word & Slides to PDF',
     shortLabel: 'Office to PDF',
-    description: 'Preview and convert Word & PowerPoint files locally',
+    description: 'Convert Word (DOCX, DOC, ODT, RTF, MD) & Presentations (PPTX, PPT, ODP)',
     icon: FileText,
     accentBg: 'bg-sky-500/10 dark:bg-sky-400/10',
     accentText: 'text-sky-600 dark:text-sky-400',
     acceptsKinds: ['office'],
-    acceptsLabel: 'DOCX, PPTX',
-    keywords: ['word', 'docx', 'powerpoint', 'pptx', 'slides', 'office', 'convert', 'pdf'],
+    acceptsLabel: 'DOCX, DOC, PPTX, PPT…',
+    keywords: [
+      'word',
+      'doc',
+      'docx',
+      'docm',
+      'odt',
+      'rtf',
+      'markdown',
+      'md',
+      'txt',
+      'html',
+      'powerpoint',
+      'ppt',
+      'pptx',
+      'ppsx',
+      'odp',
+      'slides',
+      'presentation',
+      'office',
+      'convert',
+      'pdf',
+    ],
   },
   {
     id: 'pdf-to-images',
@@ -247,10 +286,17 @@ export function detectFileKind(file: File): AcceptedFileKind | 'unknown' {
     return 'image';
   }
   if (
-    name.endsWith('.docx') ||
-    name.endsWith('.pptx') ||
-    type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
-    type === 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+    isOfficeDocumentExtension(name) ||
+    type.includes('word') ||
+    type.includes('powerpoint') ||
+    type.includes('presentation') ||
+    type.includes('opendocument.text') ||
+    type.includes('opendocument.presentation') ||
+    type === 'application/rtf' ||
+    type === 'text/rtf' ||
+    type === 'text/markdown' ||
+    type === 'text/plain' ||
+    type === 'text/html'
   ) {
     return 'office';
   }

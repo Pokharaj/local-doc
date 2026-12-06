@@ -91,7 +91,11 @@ export async function buildPdfFromImages(
     const isPngLike =
       item.mimeHint === 'image/png' ||
       item.mimeHint === 'image/svg+xml' ||
-      item.mimeHint === 'image/webp';
+      item.mimeHint === 'image/webp' ||
+      item.mimeHint === 'image/gif' ||
+      item.mimeHint === 'image/avif' ||
+      item.mimeHint === 'image/x-icon' ||
+      item.mimeHint === 'image/vnd.microsoft.icon';
 
     const raster = await rasterizeImageForPdf(item.src, item.rotation ?? 0, isPngLike);
     const embedded =

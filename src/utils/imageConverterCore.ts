@@ -119,6 +119,19 @@ export function getTargetImageFormatMeta(
   return meta;
 }
 
+export const IMAGE_INPUT_ACCEPT_ATTR =
+  'image/*,.heic,.heif,.tif,.tiff,.avif,.bmp,.ico,.svg,.webp,.gif,.png,.jpg,.jpeg';
+
+export function isSupportedImageInputFile(file: { name: string; type?: string }): boolean {
+  const mime = (file.type ?? '').trim().toLowerCase();
+  if (mime.startsWith('image/')) {
+    return true;
+  }
+  return /\.(png|jpe?g|webp|svg|gif|bmp|avif|heic|heif|tiff?|ico)$/i.test(
+    file.name.trim(),
+  );
+}
+
 export function isHeicFile(file: { name: string; type?: string }): boolean {
   const mime = (file.type ?? '').trim().toLowerCase();
   if (HEIC_MIME_TYPES.has(mime)) {

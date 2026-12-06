@@ -17,6 +17,7 @@ import {
   TOOL_CATEGORIES,
   type ToolMeta,
 } from '../registry/tools';
+import { OFFICE_ACCEPT_ATTR } from '../utils/officeFormatsCore';
 import type { ToolId } from '../types';
 import { formatBytes } from '../utils/format';
 
@@ -141,7 +142,7 @@ export const SmartDropzoneHome: React.FC<SmartDropzoneHomeProps> = ({
             ref={fileInputRef}
             type="file"
             multiple
-            accept="image/*,.heic,.heif,.tif,.tiff,.avif,.bmp,.ico,.pdf,application/pdf,.docx,.pptx"
+            accept={`image/*,.heic,.heif,.tif,.tiff,.avif,.bmp,.ico,.pdf,application/pdf,${OFFICE_ACCEPT_ATTR}`}
             className="hidden"
             onChange={(e) => {
               const picked = e.target.files ? Array.from(e.target.files) : [];
@@ -166,7 +167,7 @@ export const SmartDropzoneHome: React.FC<SmartDropzoneHomeProps> = ({
                 <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   {stagedFiles.length > 0
                     ? 'Drop more files or pick a recommended action below'
-                    : 'Drag & drop PDFs, images, DOCX, or PPTX files here'}
+                    : 'Drag & drop PDFs, images, Word, or Presentation files here'}
                 </p>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                   Supports batch selection • 100% client-side processing • Zero uploads
