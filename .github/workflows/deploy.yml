@@ -1,4 +1,4 @@
-name: Deploy LocalDoc to GitHub Pages
+name: Deploy PDF & Image Tools to GitHub Pages
 
 on:
   push:
