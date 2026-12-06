@@ -135,7 +135,7 @@ export function App() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 pb-3 pt-1">
           <nav
             aria-label="Document tools"
-            className="grid grid-cols-4 gap-1.5 sm:gap-2 rounded-2xl bg-slate-100 dark:bg-slate-950 p-1.5 border border-slate-200/80 dark:border-slate-800"
+            className="grid grid-cols-4 gap-1 sm:gap-2 rounded-2xl bg-slate-100 dark:bg-slate-950 p-1 sm:p-1.5 border border-slate-200/80 dark:border-slate-800"
           >
             {TOOLS.map((tool) => {
               const Icon = tool.icon;
@@ -146,7 +146,7 @@ export function App() {
                   type="button"
                   onClick={() => setActiveTool(tool.id)}
                   className={[
-                    'flex items-center justify-center gap-2 rounded-xl px-2.5 py-2.5 text-xs sm:text-sm font-semibold transition-all cursor-pointer',
+                    'flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 rounded-xl px-1 sm:px-2.5 py-2 sm:py-2.5 text-[11px] sm:text-sm leading-tight font-semibold transition-all cursor-pointer min-w-0',
                     isActive
                       ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/50 dark:hover:bg-slate-900/50',
@@ -157,7 +157,7 @@ export function App() {
                   <span className="hidden sm:inline md:hidden truncate">
                     {tool.mediumLabel ?? tool.label}
                   </span>
-                  <span className="sm:hidden truncate">{tool.shortLabel}</span>
+                  <span className="sm:hidden whitespace-nowrap">{tool.shortLabel}</span>
                 </button>
               );
             })}
