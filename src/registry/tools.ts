@@ -8,6 +8,7 @@ import {
   KeyRound,
   Layers,
   Minimize2,
+  RefreshCw,
   ScanText,
   Scissors,
 } from 'lucide-react';
@@ -112,6 +113,34 @@ export const TOOLS: ToolMeta[] = [
     keywords: ['pdf', 'export', 'png', 'jpeg', 'webp', 'render', 'dpi', 'rasterize'],
   },
   {
+    id: 'image-convert',
+    category: 'convert',
+    label: 'Image Format Converter',
+    shortLabel: 'Image Converter',
+    description: 'Batch convert HEIC/HEIF, PNG, JPEG, WebP, GIF, AVIF, BMP, TIFF & ICO',
+    icon: RefreshCw,
+    accentBg: 'bg-fuchsia-500/10 dark:bg-fuchsia-400/10',
+    accentText: 'text-fuchsia-600 dark:text-fuchsia-400',
+    acceptsKinds: ['image'],
+    acceptsLabel: 'HEIC, PNG, JPG, GIF…',
+    keywords: [
+      'heic',
+      'heif',
+      'jpeg',
+      'jpg',
+      'png',
+      'webp',
+      'gif',
+      'avif',
+      'bmp',
+      'tiff',
+      'ico',
+      'convert',
+      'batch',
+      'image',
+    ],
+  },
+  {
     id: 'compress',
     category: 'optimize',
     label: 'Compress Image & PDF',
@@ -213,7 +242,7 @@ export function detectFileKind(file: File): AcceptedFileKind | 'unknown' {
   }
   if (
     type.startsWith('image/') ||
-    /\.(png|jpe?g|webp|svg|gif|bmp|avif)$/i.test(name)
+    /\.(png|jpe?g|webp|svg|gif|bmp|avif|heic|heif|tiff?|ico)$/i.test(name)
   ) {
     return 'image';
   }
@@ -236,7 +265,7 @@ export interface FileClassificationResult {
 }
 
 const TOOL_PRIORITY_BY_KIND: Record<AcceptedFileKind, Array<Exclude<ToolId, 'home'>>> = {
-  image: ['images', 'compress', 'scan'],
+  image: ['image-convert', 'compress', 'images', 'scan'],
   pdf: [
     'compress',
     'merge-split',

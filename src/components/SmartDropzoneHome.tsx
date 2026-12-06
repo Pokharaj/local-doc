@@ -141,7 +141,7 @@ export const SmartDropzoneHome: React.FC<SmartDropzoneHomeProps> = ({
             ref={fileInputRef}
             type="file"
             multiple
-            accept="image/*,.pdf,application/pdf,.docx,.pptx"
+            accept="image/*,.heic,.heif,.tif,.tiff,.avif,.bmp,.ico,.pdf,application/pdf,.docx,.pptx"
             className="hidden"
             onChange={(e) => {
               const picked = e.target.files ? Array.from(e.target.files) : [];

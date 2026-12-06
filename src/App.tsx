@@ -17,6 +17,7 @@ import localdocLogo from './assets/icon-128.png';
 import { CommandPalette } from './components/CommandPalette';
 import { CompressorTool } from './components/CompressorTool';
 import { ExtractTextTool } from './components/ExtractTextTool';
+import { ImageConverterTool } from './components/ImageConverterTool';
 import { ImagesToPdfTool } from './components/ImagesToPdfTool';
 import { MergeSplitTool } from './components/MergeSplitTool';
 import { OfficeToPdfTool } from './components/OfficeToPdfTool';
@@ -48,6 +49,7 @@ const TOOL_COMPONENTS: Record<ActiveToolKey, React.FC<ToolWorkspaceProps>> = {
   images: ImagesToPdfTool,
   office: OfficeToPdfTool,
   'pdf-to-images': PdfToImagesTool,
+  'image-convert': ImageConverterTool,
   compress: CompressorTool,
   'merge-split': MergeSplitTool,
   'organize-pages': OrganizePagesTool,

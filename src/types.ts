@@ -4,6 +4,7 @@ export type ToolId =
   | 'images'
   | 'office'
   | 'pdf-to-images'
+  | 'image-convert'
   | 'compress'
   | 'merge-split'
   | 'organize-pages'

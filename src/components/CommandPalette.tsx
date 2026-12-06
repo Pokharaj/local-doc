@@ -236,7 +236,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             ref={fileInputRef}
             type="file"
             multiple
-            accept="image/*,.pdf,.docx,.pptx"
+            accept="image/*,.heic,.heif,.tif,.tiff,.avif,.bmp,.ico,.pdf,.docx,.pptx"
             className="hidden"
             onChange={(e) => {
               const picked = e.target.files ? Array.from(e.target.files) : [];
