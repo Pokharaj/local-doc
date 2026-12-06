@@ -120,8 +120,8 @@ export async function mergePdfSources(
   }
 
   const outPdf = await PDFDocument.create();
-  outPdf.setCreator('LocalDoc PDF Merger');
-  outPdf.setProducer('LocalDoc');
+  outPdf.setCreator('PDF & Image Tools Merger');
+  outPdf.setProducer('PDF & Image Tools');
 
   for (const src of sources) {
     const srcPdf = await PDFDocument.load(src.bytes);
@@ -156,8 +156,8 @@ export async function exportEditedPdfPages(
 
   const srcPdf = await PDFDocument.load(bytes);
   const outPdf = await PDFDocument.create();
-  outPdf.setCreator('LocalDoc Page Editor');
-  outPdf.setProducer('LocalDoc');
+  outPdf.setCreator('PDF & Image Tools Page Editor');
+  outPdf.setProducer('PDF & Image Tools');
 
   const copied = await outPdf.copyPages(
     srcPdf,
@@ -186,8 +186,8 @@ export async function splitPdfByPlan(
 
   for (const chunk of plan) {
     const partPdf = await PDFDocument.create();
-    partPdf.setCreator('LocalDoc PDF Splitter');
-    partPdf.setProducer('LocalDoc');
+    partPdf.setCreator('PDF & Image Tools Splitter');
+    partPdf.setProducer('PDF & Image Tools');
     const copied = await partPdf.copyPages(srcPdf, chunk.indices);
     copied.forEach((p) => partPdf.addPage(p));
     const saved = await partPdf.save({ useObjectStreams: true });

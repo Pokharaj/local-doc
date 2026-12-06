@@ -275,16 +275,16 @@ export function App() {
           >
             <img
               src={localdocLogo}
-              alt="LocalDoc"
+              alt="PDF & Image Tools"
               className="w-8 h-8 rounded-xl shadow-xs shrink-0 object-cover"
             />
             {!sidebarCollapsed && (
               <div className="text-left min-w-0">
-                <p className="text-sm font-bold tracking-tight leading-none">
-                  LocalDoc
+                <p className="text-sm font-bold tracking-tight leading-tight truncate">
+                  PDF & Image Tools
                 </p>
-                <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-0.5">
-                  Browser Studio
+                <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-0.5 truncate">
+                  100% Local Studio
                 </p>
               </div>
             )}
@@ -338,15 +338,15 @@ export function App() {
               <button
                 type="button"
                 onClick={handleBackHome}
-                className="lg:hidden flex items-center gap-1.5 min-h-[44px] shrink-0 cursor-pointer"
+                className="lg:hidden flex items-center gap-1.5 min-h-[44px] min-w-0 cursor-pointer"
               >
                 <img
                   src={localdocLogo}
-                  alt="LocalDoc"
+                  alt="PDF & Image Tools"
                   className="w-7 h-7 rounded-lg shadow-xs shrink-0 object-cover"
                 />
-                <span className="text-[13px] sm:text-sm font-bold tracking-tight whitespace-nowrap">
-                  LocalDoc
+                <span className="text-xs sm:text-sm font-bold tracking-tight leading-tight text-left">
+                  PDF & Image Tools
                 </span>
               </button>
 
@@ -439,13 +439,13 @@ export function App() {
           />
           <aside className="relative z-10 w-72 max-w-[82vw] h-full bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col shadow-2xl">
             <div className="h-14 px-4 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 min-w-0">
                 <img
                   src={localdocLogo}
-                  alt="LocalDoc"
+                  alt="PDF & Image Tools"
                   className="w-7 h-7 rounded-lg shadow-xs shrink-0 object-cover"
                 />
-                <span className="text-sm font-bold">LocalDoc Tools</span>
+                <span className="text-sm font-bold truncate">PDF & Image Tools</span>
               </div>
               <button
                 type="button"

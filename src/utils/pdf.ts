@@ -81,8 +81,8 @@ export async function buildPdfFromImages(
   options: BuildPdfOptions,
 ): Promise<Uint8Array> {
   const pdfDoc = await PDFDocument.create();
-  pdfDoc.setCreator('LocalDoc (100% Client-Side)');
-  pdfDoc.setProducer('LocalDoc');
+  pdfDoc.setCreator('PDF & Image Tools (100% Client-Side)');
+  pdfDoc.setProducer('PDF & Image Tools');
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
@@ -124,8 +124,8 @@ export async function buildPdfFromCanvases(
   jpegQuality = 0.9,
 ): Promise<Uint8Array> {
   const pdfDoc = await PDFDocument.create();
-  pdfDoc.setCreator('LocalDoc (100% Client-Side)');
-  pdfDoc.setProducer('LocalDoc');
+  pdfDoc.setCreator('PDF & Image Tools (100% Client-Side)');
+  pdfDoc.setProducer('PDF & Image Tools');
 
   for (const canvas of canvases) {
     const blob = await new Promise<Blob>((resolve, reject) => {
@@ -190,8 +190,8 @@ export async function compressPdfSmart(
   const loadingTask = pdfjsLib.getDocument({ data: raw });
   const srcPdf = await loadingTask.promise;
   const outPdf = await PDFDocument.create();
-  outPdf.setCreator('LocalDoc Compressor');
-  outPdf.setProducer('LocalDoc');
+  outPdf.setCreator('PDF & Image Tools Compressor');
+  outPdf.setProducer('PDF & Image Tools');
 
   const scale = Math.max(0.5, options.dpi / 72);
 
@@ -245,8 +245,8 @@ export async function compressPdfLossless(
   pdfDoc.setAuthor('');
   pdfDoc.setSubject('');
   pdfDoc.setKeywords([]);
-  pdfDoc.setCreator('LocalDoc');
-  pdfDoc.setProducer('LocalDoc');
+  pdfDoc.setCreator('PDF & Image Tools');
+  pdfDoc.setProducer('PDF & Image Tools');
   const bytes = await pdfDoc.save({ useObjectStreams: true });
   return { bytes, pageCount: pdfDoc.getPageCount() };
 }

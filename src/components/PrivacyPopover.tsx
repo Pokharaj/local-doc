@@ -30,7 +30,7 @@ export const PrivacyPopover: React.FC = () => {
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
         aria-haspopup="dialog"
-        className="inline-flex items-center justify-center gap-1 sm:gap-1.5 rounded-full border border-emerald-500/25 dark:border-emerald-400/25 bg-emerald-50/90 dark:bg-emerald-950/50 hover:bg-emerald-100/80 dark:hover:bg-emerald-900/50 px-2.5 py-1 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 shrink-0 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 transition-colors cursor-pointer whitespace-nowrap"
+        className="inline-flex items-center justify-center gap-1 sm:gap-1.5 rounded-full border border-emerald-500/25 dark:border-emerald-400/25 bg-emerald-50/90 dark:bg-emerald-950/50 hover:bg-emerald-100/80 dark:hover:bg-emerald-900/50 px-2 sm:px-2.5 py-1 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 shrink-0 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 transition-colors cursor-pointer whitespace-nowrap"
       >
         <span className="relative flex h-1.5 w-1.5 shrink-0">
           <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75" />

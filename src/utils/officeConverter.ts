@@ -642,8 +642,8 @@ export async function exportDocxContainerToPdf(
   const targets = sections.length > 0 ? sections : [bodyContainer];
 
   const pdfDoc = await PDFDocument.create();
-  pdfDoc.setCreator('LocalDoc Office Converter');
-  pdfDoc.setProducer('LocalDoc');
+  pdfDoc.setCreator('PDF & Image Tools Office Converter');
+  pdfDoc.setProducer('PDF & Image Tools');
 
   for (let i = 0; i < targets.length; i++) {
     onProgress?.(i + 1, targets.length);
@@ -700,8 +700,8 @@ export async function exportSlideNodesToPdf(
   onProgress?: (current: number, total: number) => void,
 ): Promise<Uint8Array> {
   const pdfDoc = await PDFDocument.create();
-  pdfDoc.setCreator('LocalDoc Office Converter');
-  pdfDoc.setProducer('LocalDoc');
+  pdfDoc.setCreator('PDF & Image Tools Office Converter');
+  pdfDoc.setProducer('PDF & Image Tools');
 
   // Standard 10in wide PDF page scaled by slide aspect ratio
   const pageWidthPt = 720;

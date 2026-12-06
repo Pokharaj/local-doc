@@ -546,7 +546,7 @@ export const ExtractTextTool: React.FC<ToolWorkspaceProps> = ({
               </p>
               <p className="opacity-90 leading-relaxed">
                 One or more pages contain minimal selectable text (likely scanned images or vector
-                outlines). LocalDoc extracts embedded PDF text 100% locally without external OCR
+                outlines). PDF & Image Tools extracts embedded PDF text 100% locally without external OCR
                 uploads. You can export these pages as images if you need raster copies.
               </p>
             </div>
