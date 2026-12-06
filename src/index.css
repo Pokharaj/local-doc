@@ -5,13 +5,114 @@
 @layer base {
   :root {
     color-scheme: light;
+    --ld-bg-app: #f7f8fa;
+    --ld-bg-surface: #ffffff;
+    --ld-bg-subtle: #f1f3f6;
+    --ld-border-hairline: rgba(15, 23, 42, 0.08);
+    --ld-border-strong: rgba(15, 23, 42, 0.14);
+    --ld-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+    --ld-shadow-sm: 0 2px 8px -2px rgba(15, 23, 42, 0.07), 0 1px 2px rgba(15, 23, 42, 0.04);
+    --ld-shadow-lg: 0 18px 48px -12px rgba(15, 23, 42, 0.16), 0 4px 16px -4px rgba(15, 23, 42, 0.08);
   }
+
   .dark {
     color-scheme: dark;
+    --ld-bg-app: #090b10;
+    --ld-bg-surface: #11151d;
+    --ld-bg-subtle: #181d28;
+    --ld-border-hairline: rgba(248, 250, 252, 0.08);
+    --ld-border-strong: rgba(248, 250, 252, 0.15);
+    --ld-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --ld-shadow-sm: 0 4px 12px -2px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.25);
+    --ld-shadow-lg: 0 22px 56px -12px rgba(0, 0, 0, 0.7), 0 4px 16px -4px rgba(0, 0, 0, 0.45);
   }
+
+  html {
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
   body {
-    @apply bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 transition-colors duration-200;
+    background-color: var(--ld-bg-app);
+    @apply text-slate-900 dark:text-slate-100 transition-colors duration-200 selection:bg-blue-500/20 selection:text-blue-700 dark:selection:text-blue-200;
   }
+}
+
+@layer utilities {
+  .ld-surface {
+    background-color: var(--ld-bg-surface);
+    border: 1px solid var(--ld-border-hairline);
+    box-shadow: var(--ld-shadow-xs);
+  }
+
+  .ld-surface-elevated {
+    background-color: var(--ld-bg-surface);
+    border: 1px solid var(--ld-border-strong);
+    box-shadow: var(--ld-shadow-lg);
+  }
+
+  .ld-kbd {
+    @apply inline-flex items-center justify-center rounded-md border border-slate-200 dark:border-slate-700/80 bg-slate-100/90 dark:bg-slate-800/90 px-1.5 py-0.5 text-[10px] font-medium font-mono text-slate-500 dark:text-slate-400 leading-none;
+  }
+}
+
+@keyframes ld-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ld-palette-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ld-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ld-sheet-up {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-ld-fade {
+  animation: ld-fade-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-ld-palette {
+  animation: ld-palette-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-ld-toast {
+  animation: ld-toast-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-ld-sheet {
+  animation: ld-sheet-up 200ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* Custom subtle scrollbars */
@@ -23,9 +124,9 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgb(148 163 184 / 0.4);
+  background: rgb(148 163 184 / 0.32);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgb(148 163 184 / 0.7);
+  background: rgb(148 163 184 / 0.58);
 }

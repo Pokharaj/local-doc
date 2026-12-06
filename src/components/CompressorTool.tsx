@@ -8,14 +8,13 @@ import {
   Image as ImageIcon,
   Loader2,
   Minimize2,
-  Sliders,
   Trash2,
 } from 'lucide-react';
 import type {
-  ChainedPdfPayload,
   CompressionPreset,
   ImageOutputFormat,
   PdfCompressionMode,
+  ToolWorkspaceProps,
 } from '../types';
 import {
   computeSavingsPercent,
@@ -32,11 +31,7 @@ import {
   renderPdfInfoAndThumbnail,
 } from '../utils/pdf';
 import { DropZone } from './DropZone';
-
-interface CompressorToolProps {
-  chainedPdf: ChainedPdfPayload | null;
-  onConsumeChainedPdf: () => void;
-}
+import { ToolLayout } from './ToolLayout';
 
 interface CompressItem {
   id: string;
@@ -61,9 +56,12 @@ const PRESET_VALUES: Record<
   high: { imgQuality: 0.9, maxDim: 0, pdfDpi: 180, pdfQuality: 0.85 },
 };
 
-export const CompressorTool: React.FC<CompressorToolProps> = ({
-  chainedPdf,
-  onConsumeChainedPdf,
+export const CompressorTool: React.FC<ToolWorkspaceProps> = ({
+  initialFiles,
+  onConsumeInitialFiles,
+  onBackHome,
+  onOpenCommandPalette,
+  onNotify,
 }) => {
   const [items, setItems] = useState<CompressItem[]>([]);
   const [preset, setPreset] = useState<CompressionPreset>('balanced');
@@ -79,6 +77,7 @@ export const CompressorTool: React.FC<CompressorToolProps> = ({
   const [inspectId, setInspectId] = useState<string | null>(null);
 
   const urlsRef = useRef<Set<string>>(new Set());
+  const consumedFilesRef = useRef<File[] | null>(null);
 
   useEffect(() => {
     const urls = urlsRef.current;
@@ -88,7 +87,7 @@ export const CompressorTool: React.FC<CompressorToolProps> = ({
     };
   }, []);
 
-  const addFiles = async (files: File[]) => {
+  const addFiles = async (files: File[], notifyLoaded = false) => {
     setErrorBanner(null);
     const added: CompressItem[] = [];
     const skipped: string[] = [];
@@ -96,7 +95,9 @@ export const CompressorTool: React.FC<CompressorToolProps> = ({
     for (const file of files) {
       const isPdf =
         file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
-      const isImage = file.type.startsWith('image/');
+      const isImage =
+        file.type.startsWith('image/') ||
+        /\.(png|jpe?g|webp|bmp|gif|avif)$/i.test(file.name);
 
       if (!isPdf && !isImage) {
         skipped.push(file.name);
@@ -141,23 +142,30 @@ export const CompressorTool: React.FC<CompressorToolProps> = ({
     }
 
     if (skipped.length > 0) {
-      setErrorBanner(
-        `Skipped unsupported file(s): ${skipped.join(', ')}. Drop images or PDF files.`,
-      );
+      const msg = `Skipped unsupported file(s): ${skipped.join(', ')}. Drop images or PDF files.`;
+      setErrorBanner(msg);
+      onNotify(msg, 'error');
     }
 
     if (added.length > 0) {
       setItems((prev) => [...prev, ...added]);
       setInspectId((prev) => prev ?? added[0].id);
+      if (notifyLoaded) {
+        onNotify(
+          `Queued ${added.length} file${added.length === 1 ? '' : 's'} for compression.`,
+          'info',
+        );
+      }
     }
   };
 
   useEffect(() => {
-    if (chainedPdf) {
-      void addFiles([chainedPdf.file]);
-      onConsumeChainedPdf();
-    }
-  }, [chainedPdf?.id]);
+    if (!initialFiles || initialFiles.length === 0) return;
+    if (consumedFilesRef.current === initialFiles) return;
+    consumedFilesRef.current = initialFiles;
+    onConsumeInitialFiles?.();
+    void addFiles(initialFiles, true);
+  }, [initialFiles, onConsumeInitialFiles]);
 
   const selectPreset = (next: Exclude<CompressionPreset, 'custom'>) => {
     setPreset(next);
@@ -168,7 +176,10 @@ export const CompressorTool: React.FC<CompressorToolProps> = ({
     setPdfQuality(vals.pdfQuality);
   };
 
-  const compressSingleItem = async (item: CompressItem): Promise<void> => {
+  const compressSingleItem = async (
+    item: CompressItem,
+    notifyIndividual = false,
+  ): Promise<'done' | 'error'> => {
     setItems((prev) =>
       prev.map((q) =>
         q.id === item.id
@@ -213,6 +224,13 @@ export const CompressorTool: React.FC<CompressorToolProps> = ({
             };
           }),
         );
+        if (notifyIndividual) {
+          onNotify(
+            `Compressed ${item.file.name} (${formatBytes(item.file.size)} → ${formatBytes(res.blob.size)})`,
+            'success',
+          );
+        }
+        return 'done';
       } else {
         const result =
           pdfMode === 'lossless'
@@ -256,8 +274,16 @@ export const CompressorTool: React.FC<CompressorToolProps> = ({
               : q,
           ),
         );
+        if (notifyIndividual) {
+          onNotify(
+            `Compressed ${item.file.name} (${formatBytes(item.file.size)} → ${formatBytes(blob.size)})`,
+            'success',
+          );
+        }
+        return 'done';
       }
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Compression failed';
       setItems((prev) =>
         prev.map((q) =>
           q.id === item.id
@@ -265,20 +291,38 @@ export const CompressorTool: React.FC<CompressorToolProps> = ({
                 ...q,
                 status: 'error',
                 progressText: undefined,
-                errorMsg: err instanceof Error ? err.message : 'Compression failed',
+                errorMsg: msg,
               }
             : q,
         ),
       );
+      if (notifyIndividual) {
+        onNotify(`${item.file.name}: ${msg}`, 'error');
+      }
+      return 'error';
     }
   };
 
   const handleCompressAll = async () => {
     if (items.length === 0) return;
     setIsRunning(true);
+    let succeeded = 0;
+    let failed = 0;
     try {
       for (const item of items) {
-        await compressSingleItem(item);
+        const status = await compressSingleItem(item);
+        if (status === 'done') succeeded += 1;
+        else failed += 1;
+      }
+      if (failed === 0) {
+        onNotify(
+          `Compressed ${succeeded} file${succeeded === 1 ? '' : 's'} successfully.`,
+          'success',
+        );
+      } else if (succeeded === 0) {
+        onNotify('Compression failed for all queued files.', 'error');
+      } else {
+        onNotify(`Compressed ${succeeded} file(s); ${failed} failed.`, 'info');
       }
     } finally {
       setIsRunning(false);
@@ -331,291 +375,317 @@ export const CompressorTool: React.FC<CompressorToolProps> = ({
   const hasPdfs = items.some((i) => i.kind === 'pdf');
   const inspectedItem = items.find((i) => i.id === inspectId) ?? items[0] ?? null;
 
-  return (
-    <div className="space-y-6">
-      <DropZone
-        accept="image/png,image/jpeg,image/webp,image/bmp,image/gif,application/pdf,.pdf"
-        multiple
-        compact={items.length > 0}
-        onFiles={addFiles}
-        title={
-          items.length > 0
-            ? 'Drop more images or PDFs to compress'
-            : 'Drop images or PDFs here to shrink file size'
-        }
-        subtitle="Compress PNG, JPEG, WebP images and PDF files locally with quality presets and before/after previews."
-      />
+  const presetLabel =
+    preset === 'max'
+      ? 'Max Space'
+      : preset === 'high'
+        ? 'High Quality'
+        : preset === 'custom'
+          ? 'Custom'
+          : 'Balanced';
 
-      {errorBanner && (
-        <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-xs font-medium text-amber-800 dark:text-amber-200">
-          {errorBanner}
+  const inspectorContent = (
+    <>
+      {/* Presets */}
+      <div className="space-y-1.5">
+        <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+          Preset
+        </span>
+        <div className="grid grid-cols-3 gap-1.5">
+          {(
+            [
+              { id: 'balanced', label: 'Balanced' },
+              { id: 'max', label: 'Max Space' },
+              { id: 'high', label: 'High Quality' },
+            ] as const
+          ).map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => selectPreset(p.id)}
+              className={[
+                'rounded-xl py-2 text-xs font-semibold border transition-colors cursor-pointer',
+                preset === p.id
+                  ? 'bg-blue-600 border-blue-600 text-white'
+                  : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800',
+              ].join(' ')}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Image Options */}
+      {(hasImages || !hasPdfs) && (
+        <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800/80 space-y-3">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+            <ImageIcon className="w-3.5 h-3.5 text-blue-500" />
+            Image Options
+          </div>
+
+          <label className="block space-y-1">
+            <div className="flex justify-between text-xs">
+              <span className="text-slate-500 dark:text-slate-400">Quality</span>
+              <span className="font-semibold">{Math.round(imgQuality * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={0.2}
+              max={1}
+              step={0.02}
+              value={imgQuality}
+              onChange={(e) => {
+                setPreset('custom');
+                setImgQuality(Number(e.target.value));
+              }}
+              className="w-full accent-blue-600"
+            />
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              Max Width / Height
+            </span>
+            <select
+              value={maxDimension}
+              onChange={(e) => {
+                setPreset('custom');
+                setMaxDimension(Number(e.target.value));
+              }}
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-medium"
+            >
+              <option value={0}>Keep original dimensions</option>
+              <option value={2560}>2560 px</option>
+              <option value={1920}>1920 px (Full HD)</option>
+              <option value={1280}>1280 px (Web)</option>
+              <option value={800}>800 px (Compact)</option>
+            </select>
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              Output Format
+            </span>
+            <select
+              value={outputFormat}
+              onChange={(e) => setOutputFormat(e.target.value as ImageOutputFormat)}
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-medium"
+            >
+              <option value="original">Keep original format</option>
+              <option value="image/jpeg">JPEG (best for photos)</option>
+              <option value="image/webp">WebP (modern smallest)</option>
+              <option value="image/png">PNG (lossless)</option>
+            </select>
+          </label>
         </div>
       )}
 
-      {items.length > 0 && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Left: Compression Settings */}
-          <div className="lg:col-span-4 space-y-4">
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm space-y-5">
-              <div className="flex items-center gap-2">
-                <Sliders className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                <h2 className="text-sm font-semibold">Compression Settings</h2>
+      {/* PDF Options */}
+      {(hasPdfs || !hasImages) && (
+        <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800/80 space-y-3">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+            <FileText className="w-3.5 h-3.5 text-blue-500" />
+            PDF Options
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPdfMode('smart')}
+              className={[
+                'rounded-xl p-2 text-left border transition-colors cursor-pointer',
+                pdfMode === 'smart'
+                  ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40'
+                  : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800',
+              ].join(' ')}
+            >
+              <p className="text-xs font-semibold">Smart Recompress</p>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Max size savings (rasterizes pages)
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPdfMode('lossless')}
+              className={[
+                'rounded-xl p-2 text-left border transition-colors cursor-pointer',
+                pdfMode === 'lossless'
+                  ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40'
+                  : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800',
+              ].join(' ')}
+            >
+              <p className="text-xs font-semibold">Lossless Optimize</p>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Keeps selectable text & vectors
+              </p>
+            </button>
+          </div>
+
+          {pdfMode === 'smart' && (
+            <>
+              <label className="block space-y-1">
+                <div className="flex justify-between text-xs">
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Render Resolution
+                  </span>
+                  <span className="font-semibold">{pdfDpi} DPI</span>
+                </div>
+                <input
+                  type="range"
+                  min={72}
+                  max={220}
+                  step={6}
+                  value={pdfDpi}
+                  onChange={(e) => {
+                    setPreset('custom');
+                    setPdfDpi(Number(e.target.value));
+                  }}
+                  className="w-full accent-blue-600"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <div className="flex justify-between text-xs">
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Page Image Quality
+                  </span>
+                  <span className="font-semibold">
+                    {Math.round(pdfQuality * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.25}
+                  max={0.95}
+                  step={0.05}
+                  value={pdfQuality}
+                  onChange={(e) => {
+                    setPreset('custom');
+                    setPdfQuality(Number(e.target.value));
+                  }}
+                  className="w-full accent-blue-600"
+                />
+              </label>
+            </>
+          )}
+        </div>
+      )}
+    </>
+  );
+
+  const handleDownloadAllZip = async () => {
+    if (doneItems.length < 2) return;
+    try {
+      await downloadAsZip(
+        doneItems.map((d) => ({
+          name: d.compressedName,
+          blob: d.compressedBlob!,
+        })),
+        'localdoc-compressed.zip',
+      );
+      onNotify(`Downloaded ${doneItems.length} compressed files as ZIP`, 'success');
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Failed to package ZIP archive.',
+        'error',
+      );
+    }
+  };
+
+  const inspectorFooter = (
+    <div className="space-y-2">
+      <button
+        type="button"
+        disabled={items.length === 0 || isRunning}
+        onClick={handleCompressAll}
+        className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 text-sm font-semibold shadow-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        {isRunning ? (
+          <>
+            <Loader2 className="w-4 h-4 animate-spin" />
+            Compressing...
+          </>
+        ) : (
+          <>
+            <Minimize2 className="w-4 h-4" />
+            Compress All ({items.length})
+          </>
+        )}
+      </button>
+
+      <button
+        type="button"
+        disabled={isRunning || doneItems.length < 2}
+        onClick={() => void handleDownloadAllZip()}
+        className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 px-4 py-2.5 text-sm font-medium transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+      >
+        <Archive className="w-4 h-4" />
+        Download All as ZIP{doneItems.length > 1 ? ` (${doneItems.length})` : ''}
+      </button>
+    </div>
+  );
+
+  return (
+    <ToolLayout
+      toolId="compress"
+      onBackHome={onBackHome}
+      onOpenCommandPalette={onOpenCommandPalette}
+      inspectorTitle="Compression Settings"
+      inspectorSummary={
+        items.length > 0
+          ? `${presetLabel} • ${items.length} file${items.length === 1 ? '' : 's'}`
+          : presetLabel
+      }
+      inspector={inspectorContent}
+      inspectorFooter={inspectorFooter}
+    >
+      <div className="space-y-5">
+        <DropZone
+          accept="image/png,image/jpeg,image/webp,image/bmp,image/gif,application/pdf,.pdf"
+          multiple
+          compact={items.length > 0}
+          onFiles={(files) => void addFiles(files)}
+          title={
+            items.length > 0
+              ? 'Drop more images or PDFs to compress'
+              : 'Drop images or PDFs here to shrink file size'
+          }
+          subtitle="Compress PNG, JPEG, WebP images and PDF files locally with quality presets and before/after previews."
+        />
+
+        {errorBanner && (
+          <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-xs font-medium text-amber-800 dark:text-amber-200">
+            {errorBanner}
+          </div>
+        )}
+
+        {doneItems.length > 0 && (
+          <div className="rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-4 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 flex items-center justify-center">
+                <CheckCircle2 className="w-5 h-5" />
               </div>
-
-              {/* Presets */}
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  Preset
-                </span>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(
-                    [
-                      { id: 'balanced', label: 'Balanced' },
-                      { id: 'max', label: 'Max Space' },
-                      { id: 'high', label: 'High Quality' },
-                    ] as const
-                  ).map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => selectPreset(p.id)}
-                      className={[
-                        'rounded-xl py-2 text-xs font-semibold border transition-colors cursor-pointer',
-                        preset === p.id
-                          ? 'bg-blue-600 border-blue-600 text-white'
-                          : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800',
-                      ].join(' ')}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Image Options */}
-              {(hasImages || !hasPdfs) && (
-                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    <ImageIcon className="w-3.5 h-3.5 text-blue-500" />
-                    Image Options
-                  </div>
-
-                  <label className="block space-y-1">
-                    <div className="flex justify-between text-xs">
-                      <span className="text-slate-500 dark:text-slate-400">Quality</span>
-                      <span className="font-semibold">{Math.round(imgQuality * 100)}%</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.2}
-                      max={1}
-                      step={0.02}
-                      value={imgQuality}
-                      onChange={(e) => {
-                        setPreset('custom');
-                        setImgQuality(Number(e.target.value));
-                      }}
-                      className="w-full accent-blue-600"
-                    />
-                  </label>
-
-                  <label className="block space-y-1">
-                    <span className="text-xs text-slate-500 dark:text-slate-400">
-                      Max Width / Height
-                    </span>
-                    <select
-                      value={maxDimension}
-                      onChange={(e) => {
-                        setPreset('custom');
-                        setMaxDimension(Number(e.target.value));
-                      }}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-medium"
-                    >
-                      <option value={0}>Keep original dimensions</option>
-                      <option value={2560}>2560 px</option>
-                      <option value={1920}>1920 px (Full HD)</option>
-                      <option value={1280}>1280 px (Web)</option>
-                      <option value={800}>800 px (Compact)</option>
-                    </select>
-                  </label>
-
-                  <label className="block space-y-1">
-                    <span className="text-xs text-slate-500 dark:text-slate-400">
-                      Output Format
-                    </span>
-                    <select
-                      value={outputFormat}
-                      onChange={(e) => setOutputFormat(e.target.value as ImageOutputFormat)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs font-medium"
-                    >
-                      <option value="original">Keep original format</option>
-                      <option value="image/jpeg">JPEG (best for photos)</option>
-                      <option value="image/webp">WebP (modern smallest)</option>
-                      <option value="image/png">PNG (lossless)</option>
-                    </select>
-                  </label>
-                </div>
-              )}
-
-              {/* PDF Options */}
-              {(hasPdfs || !hasImages) && (
-                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    <FileText className="w-3.5 h-3.5 text-blue-500" />
-                    PDF Options
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setPdfMode('smart')}
-                      className={[
-                        'rounded-xl p-2 text-left border transition-colors cursor-pointer',
-                        pdfMode === 'smart'
-                          ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40'
-                          : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800',
-                      ].join(' ')}
-                    >
-                      <p className="text-xs font-semibold">Smart Recompress</p>
-                      <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                        Max size savings (rasterizes pages)
-                      </p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setPdfMode('lossless')}
-                      className={[
-                        'rounded-xl p-2 text-left border transition-colors cursor-pointer',
-                        pdfMode === 'lossless'
-                          ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40'
-                          : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800',
-                      ].join(' ')}
-                    >
-                      <p className="text-xs font-semibold">Lossless Optimize</p>
-                      <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                        Keeps selectable text & vectors
-                      </p>
-                    </button>
-                  </div>
-
-                  {pdfMode === 'smart' && (
-                    <>
-                      <label className="block space-y-1">
-                        <div className="flex justify-between text-xs">
-                          <span className="text-slate-500 dark:text-slate-400">
-                            Render Resolution
-                          </span>
-                          <span className="font-semibold">{pdfDpi} DPI</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={72}
-                          max={220}
-                          step={6}
-                          value={pdfDpi}
-                          onChange={(e) => {
-                            setPreset('custom');
-                            setPdfDpi(Number(e.target.value));
-                          }}
-                          className="w-full accent-blue-600"
-                        />
-                      </label>
-
-                      <label className="block space-y-1">
-                        <div className="flex justify-between text-xs">
-                          <span className="text-slate-500 dark:text-slate-400">
-                            Page Image Quality
-                          </span>
-                          <span className="font-semibold">
-                            {Math.round(pdfQuality * 100)}%
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0.25}
-                          max={0.95}
-                          step={0.05}
-                          value={pdfQuality}
-                          onChange={(e) => {
-                            setPreset('custom');
-                            setPdfQuality(Number(e.target.value));
-                          }}
-                          className="w-full accent-blue-600"
-                        />
-                      </label>
-                    </>
-                  )}
-                </div>
-              )}
-
-              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                <button
-                  type="button"
-                  disabled={isRunning}
-                  onClick={handleCompressAll}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 text-sm font-semibold shadow-sm transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  {isRunning ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      Compressing...
-                    </>
-                  ) : (
-                    <>
-                      <Minimize2 className="w-4 h-4" />
-                      Compress All ({items.length})
-                    </>
-                  )}
-                </button>
-
-                {doneItems.length > 1 && (
-                  <button
-                    type="button"
-                    disabled={isRunning}
-                    onClick={() =>
-                      void downloadAsZip(
-                        doneItems.map((d) => ({
-                          name: d.compressedName,
-                          blob: d.compressedBlob!,
-                        })),
-                        'localdoc-compressed.zip',
-                      )
-                    }
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 px-4 py-2.5 text-sm font-medium transition-colors cursor-pointer"
-                  >
-                    <Archive className="w-4 h-4" />
-                    Download All as ZIP
-                  </button>
-                )}
+              <div>
+                <p className="text-sm font-semibold text-emerald-900 dark:text-emerald-100">
+                  {totalSavingsPct > 0
+                    ? `Saved ${formatBytes(totalOrigBytes - totalCompBytes)} (${totalSavingsPct}% smaller)`
+                    : 'Compression complete'}
+                </p>
+                <p className="text-xs text-emerald-700 dark:text-emerald-300">
+                  {formatBytes(totalOrigBytes)} → {formatBytes(totalCompBytes)} (
+                  {totalSavingsPct > 0 ? `-${totalSavingsPct}%` : '0%'}) across{' '}
+                  {doneItems.length} file{doneItems.length === 1 ? '' : 's'}
+                </p>
               </div>
             </div>
           </div>
+        )}
 
-          {/* Right: File Queue + Before/After Comparison */}
-          <div className="lg:col-span-8 space-y-5">
-            {doneItems.length > 0 && (
-              <div className="rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-4 flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 flex items-center justify-center">
-                    <CheckCircle2 className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-semibold text-emerald-900 dark:text-emerald-100">
-                      {totalSavingsPct > 0
-                        ? `Saved ${formatBytes(totalOrigBytes - totalCompBytes)} (${totalSavingsPct}% smaller)`
-                        : 'Compression complete'}
-                    </p>
-                    <p className="text-xs text-emerald-700 dark:text-emerald-300">
-                      {formatBytes(totalOrigBytes)} → {formatBytes(totalCompBytes)} across{' '}
-                      {doneItems.length} file{doneItems.length === 1 ? '' : 's'}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm space-y-3">
+        {items.length > 0 && (
+          <div className="space-y-5">
+            <div className="rounded-2xl ld-surface p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold">Files ({items.length})</h3>
                 <button
@@ -720,7 +790,7 @@ export const CompressorTool: React.FC<CompressorToolProps> = ({
                           <button
                             type="button"
                             disabled={isRunning || item.status === 'processing'}
-                            onClick={() => void compressSingleItem(item)}
+                            onClick={() => void compressSingleItem(item, true)}
                             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-40"
                           >
                             Compress
@@ -743,7 +813,7 @@ export const CompressorTool: React.FC<CompressorToolProps> = ({
 
             {/* Before / After Visual Comparison Card */}
             {inspectedItem && inspectedItem.compressedBlob && (
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm space-y-3">
+              <div className="rounded-2xl ld-surface p-4 space-y-3">
                 <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   Visual Comparison — {inspectedItem.file.name}
                 </h4>
@@ -789,8 +859,8 @@ export const CompressorTool: React.FC<CompressorToolProps> = ({
               </div>
             )}
           </div>
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+    </ToolLayout>
   );
 };

@@ -15,18 +15,21 @@ import type {
   MarginPreset,
   OrientationMode,
   PageSizePreset,
+  ToolWorkspaceProps,
 } from '../types';
 import { createUid, downloadBlob, formatBytes, sanitizePdfFilename } from '../utils/format';
 import { getImageDimensions } from '../utils/imageProcessing';
 import { buildPdfFromImages, computePdfPageGeometry } from '../utils/pdf';
 import { DropZone } from './DropZone';
+import { ToolLayout } from './ToolLayout';
 
-interface ImagesToPdfToolProps {
-  onSendPdfToCompress: (file: File) => void;
-}
-
-export const ImagesToPdfTool: React.FC<ImagesToPdfToolProps> = ({
-  onSendPdfToCompress,
+export const ImagesToPdfTool: React.FC<ToolWorkspaceProps> = ({
+  initialFiles,
+  onConsumeInitialFiles,
+  onBackHome,
+  onSwitchTool,
+  onOpenCommandPalette,
+  onNotify,
 }) => {
   const [items, setItems] = useState<ImagePageItem[]>([]);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -43,6 +46,7 @@ export const ImagesToPdfTool: React.FC<ImagesToPdfToolProps> = ({
   const [lastPdfBlob, setLastPdfBlob] = useState<{ blob: Blob; name: string } | null>(null);
 
   const urlsRef = useRef<Set<string>>(new Set());
+  const consumedFilesRef = useRef<File[] | null>(null);
 
   useEffect(() => {
     const urls = urlsRef.current;
@@ -52,11 +56,17 @@ export const ImagesToPdfTool: React.FC<ImagesToPdfToolProps> = ({
     };
   }, []);
 
-  const handleFilesAdded = async (files: File[]) => {
+  const handleFilesAdded = async (files: File[], notifyLoaded = false) => {
     setErrorMsg(null);
-    const imageFiles = files.filter((f) => f.type.startsWith('image/'));
+    const imageFiles = files.filter(
+      (f) =>
+        f.type.startsWith('image/') ||
+        /\.(png|jpe?g|webp|bmp|gif|svg|avif)$/i.test(f.name),
+    );
     if (imageFiles.length === 0) {
-      setErrorMsg('Please drop valid image files (PNG, JPEG, WebP, BMP, GIF, or SVG).');
+      const msg = 'Please drop valid image files (PNG, JPEG, WebP, BMP, GIF, or SVG).';
+      setErrorMsg(msg);
+      onNotify(msg, 'error');
       return;
     }
 
@@ -75,15 +85,31 @@ export const ImagesToPdfTool: React.FC<ImagesToPdfToolProps> = ({
           rotation: 0,
         });
       } catch {
-        setErrorMsg(`Could not decode "${file.name}". Skipping unsupported image.`);
+        const msg = `Could not decode "${file.name}". Skipping unsupported image.`;
+        setErrorMsg(msg);
+        onNotify(msg, 'error');
       }
     }
 
     if (loaded.length > 0) {
       setItems((prev) => [...prev, ...loaded]);
       setLastPdfBlob(null);
+      if (notifyLoaded) {
+        onNotify(
+          `Added ${loaded.length} image${loaded.length === 1 ? '' : 's'} to PDF builder.`,
+          'info',
+        );
+      }
     }
   };
+
+  useEffect(() => {
+    if (!initialFiles || initialFiles.length === 0) return;
+    if (consumedFilesRef.current === initialFiles) return;
+    consumedFilesRef.current = initialFiles;
+    onConsumeInitialFiles?.();
+    void handleFilesAdded(initialFiles, true);
+  }, [initialFiles, onConsumeInitialFiles]);
 
   const rotateItem = (id: string) => {
     setItems((prev) =>
@@ -151,7 +177,9 @@ export const ImagesToPdfTool: React.FC<ImagesToPdfToolProps> = ({
       setLastPdfBlob({ blob, name: safeName });
       return { blob, name: safeName };
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to build PDF.');
+      const msg = err instanceof Error ? err.message : 'Failed to build PDF.';
+      setErrorMsg(msg);
+      onNotify(msg, 'error');
       return null;
     } finally {
       setExporting(false);
@@ -161,37 +189,212 @@ export const ImagesToPdfTool: React.FC<ImagesToPdfToolProps> = ({
 
   const handleDownload = async () => {
     const res = lastPdfBlob ?? (await generatePdf());
-    if (res) downloadBlob(res.blob, res.name);
+    if (res) {
+      downloadBlob(res.blob, res.name);
+      onNotify(`Created ${res.name} (${formatBytes(res.blob.size)})`, 'success');
+    }
   };
 
   const handleCompress = async () => {
     const res = lastPdfBlob ?? (await generatePdf());
     if (res) {
-      onSendPdfToCompress(new File([res.blob], res.name, { type: 'application/pdf' }));
+      onNotify(`Sending ${res.name} to Compressor...`, 'info');
+      onSwitchTool('compress', [new File([res.blob], res.name, { type: 'application/pdf' })]);
     }
   };
 
-  return (
-    <div className="space-y-6">
-      <DropZone
-        accept="image/png,image/jpeg,image/webp,image/bmp,image/gif,image/svg+xml,image/*"
-        multiple
-        compact={items.length > 0}
-        onFiles={handleFilesAdded}
-        title={items.length > 0 ? 'Add more images' : 'Drop images here to convert to PDF'}
-        subtitle="Supports PNG, JPEG, WebP, BMP, GIF, and SVG. Reorder, rotate, and customize page layout."
-      />
+  const inspectorContent = (
+    <>
+      <div className="space-y-1.5">
+        <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+          Page Size
+        </span>
+        <div className="grid grid-cols-3 gap-1.5">
+          {(
+            [
+              { id: 'a4', label: 'A4' },
+              { id: 'letter', label: 'Letter' },
+              { id: 'fit', label: 'Fit Image' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => {
+                setPageSize(opt.id);
+                setLastPdfBlob(null);
+              }}
+              className={[
+                'rounded-xl py-2 text-xs font-semibold border transition-colors cursor-pointer',
+                pageSize === opt.id
+                  ? 'bg-blue-600 border-blue-600 text-white'
+                  : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800',
+              ].join(' ')}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
 
-      {errorMsg && (
-        <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-xs font-medium text-rose-700 dark:text-rose-300">
-          {errorMsg}
+      <div className="space-y-1.5">
+        <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+          Orientation
+        </span>
+        <div className="grid grid-cols-3 gap-1.5">
+          {(
+            [
+              { id: 'auto', label: 'Auto' },
+              { id: 'portrait', label: 'Portrait' },
+              { id: 'landscape', label: 'Landscape' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              disabled={pageSize === 'fit'}
+              onClick={() => {
+                setOrientation(opt.id);
+                setLastPdfBlob(null);
+              }}
+              className={[
+                'rounded-xl py-2 text-xs font-semibold border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed',
+                orientation === opt.id && pageSize !== 'fit'
+                  ? 'bg-blue-600 border-blue-600 text-white'
+                  : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800',
+              ].join(' ')}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+          Margins
+        </span>
+        <div className="grid grid-cols-3 gap-1.5">
+          {(
+            [
+              { id: 'none', label: 'None' },
+              { id: 'small', label: 'Small' },
+              { id: 'medium', label: 'Medium' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => {
+                setMargin(opt.id);
+                setLastPdfBlob(null);
+              }}
+              className={[
+                'rounded-xl py-2 text-xs font-semibold border transition-colors cursor-pointer',
+                margin === opt.id
+                  ? 'bg-blue-600 border-blue-600 text-white'
+                  : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800',
+              ].join(' ')}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <label className="block space-y-1.5">
+        <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+          Output Filename
+        </span>
+        <input
+          type="text"
+          value={filename}
+          onChange={(e) => {
+            setFilename(e.target.value);
+            setLastPdfBlob(null);
+          }}
+          placeholder="images-merged"
+          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+      </label>
+
+      {lastPdfBlob && (
+        <div className="flex items-center justify-between rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            <FileDown className="w-3.5 h-3.5" />
+            PDF generated
+          </span>
+          <span className="font-semibold">{formatBytes(lastPdfBlob.blob.size)}</span>
         </div>
       )}
+    </>
+  );
 
-      {items.length > 0 && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Left: Draggable Image Pages Grid */}
-          <div className="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm space-y-4">
+  const inspectorFooter = (
+    <div className="space-y-2">
+      <button
+        type="button"
+        disabled={items.length === 0 || exporting}
+        onClick={handleDownload}
+        className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 text-sm font-semibold shadow-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        {exporting ? (
+          <>
+            <Loader2 className="w-4 h-4 animate-spin" />
+            {progressText || 'Generating PDF...'}
+          </>
+        ) : (
+          <>
+            <Download className="w-4 h-4" />
+            Create & Download PDF
+          </>
+        )}
+      </button>
+
+      <button
+        type="button"
+        disabled={items.length === 0 || exporting}
+        onClick={handleCompress}
+        className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 px-4 py-2.5 text-sm font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        <Minimize2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+        Compress PDF
+      </button>
+    </div>
+  );
+
+  return (
+    <ToolLayout
+      toolId="images"
+      onBackHome={onBackHome}
+      onOpenCommandPalette={onOpenCommandPalette}
+      inspectorTitle="PDF Layout"
+      inspectorSummary={
+        items.length > 0
+          ? `${items.length} image${items.length === 1 ? '' : 's'} • ${pageSize.toUpperCase()}`
+          : 'No images'
+      }
+      inspector={inspectorContent}
+      inspectorFooter={inspectorFooter}
+    >
+      <div className="space-y-5">
+        <DropZone
+          accept="image/png,image/jpeg,image/webp,image/bmp,image/gif,image/svg+xml,image/*"
+          multiple
+          compact={items.length > 0}
+          onFiles={(files) => void handleFilesAdded(files)}
+          title={items.length > 0 ? 'Add more images' : 'Drop images here to convert to PDF'}
+          subtitle="Supports PNG, JPEG, WebP, BMP, GIF, and SVG. Reorder, rotate, and customize page layout."
+        />
+
+        {errorMsg && (
+          <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-xs font-medium text-rose-700 dark:text-rose-300">
+            {errorMsg}
+          </div>
+        )}
+
+        {items.length > 0 && (
+          <div className="rounded-2xl ld-surface p-4 space-y-4">
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-sm font-semibold">Pages ({items.length})</h2>
@@ -208,7 +411,7 @@ export const ImagesToPdfTool: React.FC<ImagesToPdfToolProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3.5">
               {items.map((item, idx) => {
                 const swap = item.rotation === 90 || item.rotation === 270;
                 const effW = swap ? item.height : item.width;
@@ -323,169 +526,8 @@ export const ImagesToPdfTool: React.FC<ImagesToPdfToolProps> = ({
               })}
             </div>
           </div>
-
-          {/* Right: PDF Layout Options & Export */}
-          <div className="lg:col-span-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm flex flex-col justify-between space-y-5 h-fit">
-            <div className="space-y-4">
-              <h3 className="text-sm font-semibold">PDF Layout Settings</h3>
-
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                  Page Size
-                </span>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(
-                    [
-                      { id: 'a4', label: 'A4' },
-                      { id: 'letter', label: 'Letter' },
-                      { id: 'fit', label: 'Fit Image' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        setPageSize(opt.id);
-                        setLastPdfBlob(null);
-                      }}
-                      className={[
-                        'rounded-xl py-2 text-xs font-semibold border transition-colors cursor-pointer',
-                        pageSize === opt.id
-                          ? 'bg-blue-600 border-blue-600 text-white'
-                          : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800',
-                      ].join(' ')}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </label>
-
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                  Orientation
-                </span>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(
-                    [
-                      { id: 'auto', label: 'Auto' },
-                      { id: 'portrait', label: 'Portrait' },
-                      { id: 'landscape', label: 'Landscape' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      disabled={pageSize === 'fit'}
-                      onClick={() => {
-                        setOrientation(opt.id);
-                        setLastPdfBlob(null);
-                      }}
-                      className={[
-                        'rounded-xl py-2 text-xs font-semibold border transition-colors cursor-pointer disabled:opacity-40',
-                        orientation === opt.id && pageSize !== 'fit'
-                          ? 'bg-blue-600 border-blue-600 text-white'
-                          : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800',
-                      ].join(' ')}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </label>
-
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                  Margins
-                </span>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(
-                    [
-                      { id: 'none', label: 'None' },
-                      { id: 'small', label: 'Small' },
-                      { id: 'medium', label: 'Medium' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        setMargin(opt.id);
-                        setLastPdfBlob(null);
-                      }}
-                      className={[
-                        'rounded-xl py-2 text-xs font-semibold border transition-colors cursor-pointer',
-                        margin === opt.id
-                          ? 'bg-blue-600 border-blue-600 text-white'
-                          : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800',
-                      ].join(' ')}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </label>
-
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                  Output Filename
-                </span>
-                <input
-                  type="text"
-                  value={filename}
-                  onChange={(e) => {
-                    setFilename(e.target.value);
-                    setLastPdfBlob(null);
-                  }}
-                  placeholder="images-merged"
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </label>
-            </div>
-
-            <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
-              {lastPdfBlob && (
-                <div className="flex items-center justify-between rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
-                  <span className="inline-flex items-center gap-1.5 font-medium">
-                    <FileDown className="w-3.5 h-3.5" />
-                    PDF generated
-                  </span>
-                  <span className="font-semibold">{formatBytes(lastPdfBlob.blob.size)}</span>
-                </div>
-              )}
-
-              <button
-                type="button"
-                disabled={exporting}
-                onClick={handleDownload}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 text-sm font-semibold shadow-sm transition-colors cursor-pointer disabled:opacity-50"
-              >
-                {exporting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    {progressText || 'Generating PDF...'}
-                  </>
-                ) : (
-                  <>
-                    <Download className="w-4 h-4" />
-                    Create & Download PDF
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                disabled={exporting}
-                onClick={handleCompress}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 px-4 py-2.5 text-sm font-medium transition-colors cursor-pointer disabled:opacity-50"
-              >
-                <Minimize2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                Compress this PDF
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+    </ToolLayout>
   );
 };

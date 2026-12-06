@@ -1,4 +1,34 @@
-export type ToolId = 'scan' | 'images' | 'office' | 'pdf' | 'compress' | 'security';
+export type ToolId =
+  | 'home'
+  | 'scan'
+  | 'images'
+  | 'office'
+  | 'pdf-to-images'
+  | 'compress'
+  | 'merge-split'
+  | 'organize-pages'
+  | 'watermark'
+  | 'security'
+  | 'extract-text';
+
+export type ToolCategory = 'create' | 'convert' | 'optimize' | 'security';
+
+export type ToastVariant = 'info' | 'success' | 'error';
+
+export interface ToastItem {
+  id: string;
+  message: string;
+  variant: ToastVariant;
+}
+
+export interface ToolWorkspaceProps {
+  initialFiles?: File[];
+  onConsumeInitialFiles?: () => void;
+  onBackHome: () => void;
+  onSwitchTool: (toolId: ToolId, files?: File[]) => void;
+  onOpenCommandPalette: () => void;
+  onNotify: (message: string, variant?: ToastVariant) => void;
+}
 
 export interface ChainedPdfPayload {
   id: string;

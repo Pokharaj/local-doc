@@ -1,81 +1,75 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Camera,
+  ChevronLeft,
+  ChevronRight,
   FileText,
-  Images,
-  KeyRound,
-  Layers,
-  Lock,
+  Home,
+  LayoutGrid,
+  Menu,
   Minimize2,
   Moon,
+  Scissors,
+  Search,
   Sun,
+  X,
 } from 'lucide-react';
-import type { ChainedPdfPayload, ToolId } from './types';
-import { createUid } from './utils/format';
-import { ScannerTool } from './components/ScannerTool';
-import { ImagesToPdfTool } from './components/ImagesToPdfTool';
-import { OfficeToPdfTool } from './components/OfficeToPdfTool';
-import { PdfToolsPanel } from './components/PdfToolsPanel';
+import { CommandPalette } from './components/CommandPalette';
 import { CompressorTool } from './components/CompressorTool';
+import { ExtractTextTool } from './components/ExtractTextTool';
+import { ImagesToPdfTool } from './components/ImagesToPdfTool';
+import { MergeSplitTool } from './components/MergeSplitTool';
+import { OfficeToPdfTool } from './components/OfficeToPdfTool';
+import { OrganizePagesTool } from './components/OrganizePagesTool';
 import { PdfSecurityTool } from './components/PdfSecurityTool';
+import { PdfToImagesTool } from './components/PdfToImagesTool';
+import { PrivacyPopover } from './components/PrivacyPopover';
+import { ScannerTool } from './components/ScannerTool';
+import { SmartDropzoneHome } from './components/SmartDropzoneHome';
+import { ToastContainer } from './components/ToastContainer';
+import { WatermarkTool } from './components/WatermarkTool';
+import {
+  getToolMeta,
+  getToolsByCategory,
+  TOOL_CATEGORIES,
+} from './registry/tools';
+import type {
+  ToastItem,
+  ToastVariant,
+  ToolId,
+  ToolWorkspaceProps,
+} from './types';
+import { createUid } from './utils/format';
 
-const TOOLS: Array<{
-  id: ToolId;
-  label: string;
-  mediumLabel?: string;
-  shortLabel: string;
-  description: string;
-  icon: React.FC<{ className?: string }>;
-}> = [
-  {
-    id: 'scan',
-    label: 'Scan to PDF',
-    shortLabel: 'Scan',
-    description: 'Capture multi-page docs with camera, perspective crop & filters',
-    icon: Camera,
-  },
-  {
-    id: 'images',
-    label: 'Images to PDF',
-    shortLabel: 'Images',
-    description: 'Combine PNG, JPEG, WebP, or SVG images into a custom PDF',
-    icon: Images,
-  },
-  {
-    id: 'office',
-    label: 'DOCX / PPTX to PDF',
-    mediumLabel: 'Office to PDF',
-    shortLabel: 'Office',
-    description: 'Preview and convert Word & PowerPoint files locally to PDF',
-    icon: FileText,
-  },
-  {
-    id: 'pdf',
-    label: 'PDF Tools',
-    shortLabel: 'PDF Tools',
-    description: 'Merge, split, rotate, delete, extract pages, and add watermarks',
-    icon: Layers,
-  },
-  {
-    id: 'compress',
-    label: 'Compress',
-    mediumLabel: 'Compress',
-    shortLabel: 'Compress',
-    description: 'Shrink image and PDF file sizes with presets & comparison',
-    icon: Minimize2,
-  },
-  {
-    id: 'security',
-    label: 'Lock / Unlock PDF',
-    mediumLabel: 'Lock / Unlock',
-    shortLabel: 'Protect',
-    description: 'Password-encrypt (AES-256) or decrypt PDFs locally',
-    icon: KeyRound,
-  },
-];
+type ActiveToolKey = Exclude<ToolId, 'home'>;
+
+const TOOL_COMPONENTS: Record<ActiveToolKey, React.FC<ToolWorkspaceProps>> = {
+  scan: ScannerTool,
+  images: ImagesToPdfTool,
+  office: OfficeToPdfTool,
+  'pdf-to-images': PdfToImagesTool,
+  compress: CompressorTool,
+  'merge-split': MergeSplitTool,
+  'organize-pages': OrganizePagesTool,
+  watermark: WatermarkTool,
+  security: PdfSecurityTool,
+  'extract-text': ExtractTextTool,
+};
+
+const ALL_TOOL_KEYS = Object.keys(TOOL_COMPONENTS) as ActiveToolKey[];
 
 export function App() {
-  const [activeTool, setActiveTool] = useState<ToolId>('scan');
+  const [activeTool, setActiveTool] = useState<ToolId>('home');
+  const [visitedTools, setVisitedTools] = useState<Set<ToolId>>(
+    () => new Set(['home']),
+  );
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return localStorage.getItem('localdoc-sidebar-collapsed') === 'true';
+  });
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const saved = localStorage.getItem('localdoc-theme');
@@ -84,8 +78,10 @@ export function App() {
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
   });
 
-  const [chainedPdf, setChainedPdf] = useState<ChainedPdfPayload | null>(null);
-  const [chainNotice, setChainNotice] = useState<string | null>(null);
+  const [pendingFilesByTool, setPendingFilesByTool] = useState<
+    Partial<Record<ToolId, File[]>>
+  >({});
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -94,155 +90,454 @@ export function App() {
     localStorage.setItem('localdoc-theme', darkMode ? 'dark' : 'light');
   }, [darkMode]);
 
-  const handleSendPdfToCompress = (
-    sourceTool: Exclude<ToolId, 'compress'>,
-    file: File,
-  ) => {
-    setChainedPdf({ id: createUid(), file, sourceTool });
-    setActiveTool('compress');
-    setChainNotice(`Loaded "${file.name}" into Compressor. Ready to shrink!`);
-    setTimeout(() => setChainNotice(null), 4500);
-  };
+  useEffect(() => {
+    localStorage.setItem(
+      'localdoc-sidebar-collapsed',
+      sidebarCollapsed ? 'true' : 'false',
+    );
+  }, [sidebarCollapsed]);
 
-  const currentMeta = TOOLS.find((t) => t.id === activeTool) ?? TOOLS[0];
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
 
-  return (
-    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      {/* Top Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/85 dark:bg-slate-900/85 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm">
-              <FileText className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-base font-bold tracking-tight">LocalDoc</h1>
-                <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/70 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                  <Lock className="w-3 h-3" />
-                  100% processed in your browser
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 hidden md:block">
-                Private zero-upload document scanner, converter & compressor
+  const notify = useCallback(
+    (message: string, variant: ToastVariant = 'info') => {
+      const id = createUid();
+      setToasts((prev) => [...prev.slice(-3), { id, message, variant }]);
+      setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 4200);
+    },
+    [],
+  );
+
+  // Global Cmd+K / Ctrl+K shortcut for Command Palette
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  // Close mobile drawer on Escape
+  useEffect(() => {
+    if (!mobileDrawerOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileDrawerOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [mobileDrawerOpen]);
+
+  const navigateToTool = useCallback(
+    (toolId: ToolId, files?: File[]) => {
+      setActiveTool(toolId);
+      setVisitedTools((prev) => {
+        if (prev.has(toolId)) return prev;
+        const next = new Set(prev);
+        next.add(toolId);
+        return next;
+      });
+      setMobileDrawerOpen(false);
+
+      if (files && files.length > 0 && toolId !== 'home') {
+        const filesCopy = [...files];
+        setPendingFilesByTool((prev) => ({
+          ...prev,
+          [toolId]: filesCopy,
+        }));
+        const meta = getToolMeta(toolId);
+        notify(
+          `Loaded ${filesCopy.length} file${filesCopy.length > 1 ? 's' : ''} into ${meta?.shortLabel ?? toolId}.`,
+          'info',
+        );
+      }
+    },
+    [notify],
+  );
+
+  const consumeInitialFiles = useCallback((toolId: ToolId) => {
+    setPendingFilesByTool((prev) => {
+      if (!prev[toolId]) return prev;
+      const next = { ...prev };
+      delete next[toolId];
+      return next;
+    });
+  }, []);
+
+  const handleBackHome = useCallback(() => {
+    navigateToTool('home');
+  }, [navigateToTool]);
+
+  const handleOpenCommandPalette = useCallback(() => {
+    setCommandPaletteOpen(true);
+  }, []);
+
+  const renderSidebarLinks = (collapsed: boolean, onSelect?: () => void) => (
+    <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-5">
+      <div>
+        <button
+          type="button"
+          onClick={() => {
+            navigateToTool('home');
+            onSelect?.();
+          }}
+          title={collapsed ? 'Home & Smart Dropzone' : undefined}
+          className={[
+            'w-full flex items-center gap-2.5 rounded-xl px-2.5 py-2.5 sm:py-2 min-h-[44px] sm:min-h-0 text-xs font-medium transition-colors cursor-pointer',
+            collapsed ? 'justify-center' : '',
+            activeTool === 'home'
+              ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-xs'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80',
+          ].join(' ')}
+        >
+          <Home className="w-4 h-4 shrink-0" />
+          {!collapsed && <span className="truncate">Home & Dropzone</span>}
+        </button>
+      </div>
+
+      {TOOL_CATEGORIES.map((category) => {
+        const tools = getToolsByCategory(category.id);
+        return (
+          <div key={category.id} className="space-y-1">
+            {!collapsed ? (
+              <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                {category.label}
               </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <span className="sm:hidden inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-              <Lock className="w-2.5 h-2.5" />
-              Local-only
-            </span>
-            <button
-              type="button"
-              onClick={() => setDarkMode((d) => !d)}
-              aria-label="Toggle color theme"
-              title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-              className="w-9 h-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center justify-center transition-colors cursor-pointer"
-            >
-              {darkMode ? (
-                <Sun className="w-4 h-4 text-amber-400" />
-              ) : (
-                <Moon className="w-4 h-4 text-slate-600" />
-              )}
-            </button>
-          </div>
-        </div>
-
-        {/* Tool Switcher Tabs */}
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 pb-3 pt-1">
-          <nav
-            aria-label="Document tools"
-            className="grid grid-cols-3 sm:grid-cols-6 gap-1 sm:gap-1.5 rounded-2xl bg-slate-100 dark:bg-slate-950 p-1 sm:p-1.5 border border-slate-200/80 dark:border-slate-800"
-          >
-            {TOOLS.map((tool) => {
+            ) : (
+              <div className="mx-2 my-1.5 border-t border-slate-200/70 dark:border-slate-800/80" />
+            )}
+            {tools.map((tool) => {
               const Icon = tool.icon;
               const isActive = activeTool === tool.id;
               return (
                 <button
                   key={tool.id}
                   type="button"
-                  onClick={() => setActiveTool(tool.id)}
+                  onClick={() => {
+                    navigateToTool(tool.id);
+                    onSelect?.();
+                  }}
+                  title={collapsed ? tool.label : undefined}
                   className={[
-                    'flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 rounded-xl px-1.5 sm:px-2.5 py-2 sm:py-2.5 text-[11px] sm:text-sm leading-tight font-semibold transition-all cursor-pointer min-w-0',
+                    'w-full flex items-center gap-2.5 rounded-xl px-2.5 py-2.5 sm:py-2 min-h-[44px] sm:min-h-0 text-xs font-medium transition-colors cursor-pointer',
+                    collapsed ? 'justify-center' : '',
                     isActive
-                      ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/50 dark:hover:bg-slate-900/50',
+                      ? 'bg-blue-500/10 dark:bg-blue-400/15 text-blue-700 dark:text-blue-300 font-semibold'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100/90 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100',
                   ].join(' ')}
                 >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span className="hidden xl:inline truncate">{tool.label}</span>
-                  <span className="hidden sm:inline xl:hidden truncate">
-                    {tool.shortLabel}
-                  </span>
-                  <span className="sm:hidden whitespace-nowrap">{tool.shortLabel}</span>
+                  <Icon
+                    className={[
+                      'w-4 h-4 shrink-0',
+                      isActive
+                        ? 'text-blue-600 dark:text-blue-400'
+                        : 'text-slate-400 dark:text-slate-500',
+                    ].join(' ')}
+                  />
+                  {!collapsed && (
+                    <span className="truncate">{tool.shortLabel}</span>
+                  )}
                 </button>
               );
             })}
-          </nav>
-        </div>
-      </header>
-
-      {/* Main Workspace */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-bold tracking-tight">{currentMeta.label}</h2>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-              {currentMeta.description}
-            </p>
           </div>
-          {chainNotice && (
-            <div className="rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 px-3.5 py-2 text-xs font-medium text-blue-700 dark:text-blue-200">
-              {chainNotice}
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen flex bg-[var(--ld-bg-app)] text-slate-900 dark:text-slate-100">
+      {/* Desktop Collapsible Sidebar */}
+      <aside
+        aria-label="Workspace navigation"
+        className={[
+          'hidden lg:flex flex-col shrink-0 sticky top-0 h-screen border-r border-slate-200/80 dark:border-slate-800/80 bg-white/85 dark:bg-slate-900/75 backdrop-blur-md transition-[width] duration-200',
+          sidebarCollapsed ? 'w-[68px]' : 'w-[244px]',
+        ].join(' ')}
+      >
+        <div
+          className={[
+            'h-14 px-3 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center',
+            sidebarCollapsed ? 'justify-center' : 'justify-between',
+          ].join(' ')}
+        >
+          <button
+            type="button"
+            onClick={handleBackHome}
+            className="flex items-center gap-2.5 min-w-0 cursor-pointer"
+          >
+            <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs shrink-0">
+              <FileText className="w-4 h-4" />
             </div>
+            {!sidebarCollapsed && (
+              <div className="text-left min-w-0">
+                <p className="text-sm font-bold tracking-tight leading-none">
+                  LocalDoc
+                </p>
+                <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-0.5">
+                  Browser Studio
+                </p>
+              </div>
+            )}
+          </button>
+
+          {!sidebarCollapsed && (
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(true)}
+              aria-label="Collapse sidebar"
+              title="Collapse sidebar"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
           )}
         </div>
 
-        {/* Keep tool panels mounted to preserve user work across tab switches */}
-        <section className={activeTool === 'scan' ? 'block' : 'hidden'}>
-          <ScannerTool
-            onSendPdfToCompress={(file) => handleSendPdfToCompress('scan', file)}
-          />
-        </section>
+        {renderSidebarLinks(sidebarCollapsed)}
 
-        <section className={activeTool === 'images' ? 'block' : 'hidden'}>
-          <ImagesToPdfTool
-            onSendPdfToCompress={(file) => handleSendPdfToCompress('images', file)}
-          />
-        </section>
+        {sidebarCollapsed && (
+          <div className="p-2.5 border-t border-slate-200/80 dark:border-slate-800/80 flex justify-center">
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(false)}
+              aria-label="Expand sidebar"
+              title="Expand sidebar"
+              className="p-2 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+      </aside>
 
-        <section className={activeTool === 'office' ? 'block' : 'hidden'}>
-          <OfficeToPdfTool
-            onSendPdfToCompress={(file) => handleSendPdfToCompress('office', file)}
-          />
-        </section>
+      {/* Main Column */}
+      <div className="flex-1 min-w-0 flex flex-col min-h-screen">
+        {/* Global Top Header */}
+        <header className="sticky top-0 z-30 h-14 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/85 dark:bg-slate-900/80 backdrop-blur-md">
+          <div className="h-full px-2.5 sm:px-5 flex items-center justify-between gap-1.5 sm:gap-2.5">
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMobileDrawerOpen(true)}
+                aria-label="Open tool navigation"
+                className="lg:hidden w-11 h-11 sm:w-9 sm:h-9 shrink-0 flex items-center justify-center rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                <Menu className="w-4 h-4" />
+              </button>
 
-        <section className={activeTool === 'pdf' ? 'block' : 'hidden'}>
-          <PdfToolsPanel
-            onSendPdfToCompress={(file) => handleSendPdfToCompress('pdf', file)}
-          />
-        </section>
+              <button
+                type="button"
+                onClick={handleBackHome}
+                className="lg:hidden flex items-center gap-1.5 min-h-[44px] shrink-0 cursor-pointer"
+              >
+                <div className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shadow-xs shrink-0">
+                  <FileText className="w-3.5 h-3.5" />
+                </div>
+                <span className="text-[13px] sm:text-sm font-bold tracking-tight whitespace-nowrap">
+                  LocalDoc
+                </span>
+              </button>
 
-        <section className={activeTool === 'compress' ? 'block' : 'hidden'}>
-          <CompressorTool
-            chainedPdf={chainedPdf}
-            onConsumeChainedPdf={() => setChainedPdf(null)}
-          />
-        </section>
+              {/* Search / Command Palette Trigger */}
+              <button
+                type="button"
+                onClick={handleOpenCommandPalette}
+                className="hidden sm:flex items-center justify-between gap-3 w-64 md:w-80 rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/60 hover:bg-slate-100/90 dark:hover:bg-slate-800 px-3 py-1.5 text-xs text-slate-500 dark:text-slate-400 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2 truncate">
+                  <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span className="truncate">Search tools or drop files…</span>
+                </span>
+                <span className="ld-kbd shrink-0">⌘K</span>
+              </button>
+            </div>
 
-        <section className={activeTool === 'security' ? 'block' : 'hidden'}>
-          <PdfSecurityTool
-            onSendPdfToCompress={(file) => handleSendPdfToCompress('security', file)}
-          />
-        </section>
-      </main>
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleOpenCommandPalette}
+                aria-label="Open command palette"
+                className="sm:hidden w-11 h-11 shrink-0 flex items-center justify-center rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                <Search className="w-4 h-4" />
+              </button>
 
-      <footer className="border-t border-slate-200 dark:border-slate-800/80 py-4 text-center text-xs text-slate-500 dark:text-slate-400">
-        LocalDoc — All scanning, conversions, and compression run 100% locally in your
-        browser. Zero files are uploaded.
-      </footer>
+              <PrivacyPopover />
+
+              <button
+                type="button"
+                onClick={() => setDarkMode((d) => !d)}
+                aria-label="Toggle color theme"
+                title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+                className="w-11 h-11 sm:w-8 sm:h-8 shrink-0 rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer"
+              >
+                {darkMode ? (
+                  <Sun className="w-4 h-4 text-amber-400" />
+                ) : (
+                  <Moon className="w-4 h-4 text-slate-600" />
+                )}
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* Active Workspace */}
+        <main className="flex-1">
+          {activeTool === 'home' && (
+            <SmartDropzoneHome
+              onLaunchTool={(toolId, files) => navigateToTool(toolId, files)}
+              onOpenCommandPalette={handleOpenCommandPalette}
+            />
+          )}
+
+          {/* Render visited tools and preserve state across tool switches */}
+          {ALL_TOOL_KEYS.map((toolId) => {
+            if (!visitedTools.has(toolId)) return null;
+            const ToolComponent = TOOL_COMPONENTS[toolId];
+            return (
+              <section
+                key={toolId}
+                className={activeTool === toolId ? 'block' : 'hidden'}
+              >
+                <ToolComponent
+                  initialFiles={pendingFilesByTool[toolId]}
+                  onConsumeInitialFiles={() => consumeInitialFiles(toolId)}
+                  onBackHome={handleBackHome}
+                  onSwitchTool={navigateToTool}
+                  onOpenCommandPalette={handleOpenCommandPalette}
+                  onNotify={notify}
+                />
+              </section>
+            );
+          })}
+        </main>
+      </div>
+
+      {/* Mobile Slide-Over Drawer */}
+      {mobileDrawerOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-[60] flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Tool directory drawer"
+        >
+          <div
+            onClick={() => setMobileDrawerOpen(false)}
+            className="animate-ld-fade fixed inset-0 bg-slate-950/50 backdrop-blur-[2px]"
+          />
+          <aside className="relative z-10 w-72 max-w-[82vw] h-full bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col shadow-2xl">
+            <div className="h-14 px-4 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center">
+                  <FileText className="w-3.5 h-3.5" />
+                </div>
+                <span className="text-sm font-bold">LocalDoc Tools</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileDrawerOpen(false)}
+                aria-label="Close drawer"
+                className="w-11 h-11 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {renderSidebarLinks(false, () => setMobileDrawerOpen(false))}
+          </aside>
+        </div>
+      )}
+
+      {/* Mobile Sticky Bottom Navigation + Camera Scanner FAB */}
+      <nav
+        aria-label="Mobile quick navigation"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-16 border-t border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-1 grid grid-cols-5 items-center"
+      >
+        <button
+          type="button"
+          onClick={handleBackHome}
+          className={[
+            'flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1 text-[10px] font-medium cursor-pointer',
+            activeTool === 'home'
+              ? 'text-blue-600 dark:text-blue-400'
+              : 'text-slate-500 dark:text-slate-400',
+          ].join(' ')}
+        >
+          <Home className="w-4 h-4" />
+          <span>Home</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigateToTool('compress')}
+          className={[
+            'flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1 text-[10px] font-medium cursor-pointer',
+            activeTool === 'compress'
+              ? 'text-blue-600 dark:text-blue-400'
+              : 'text-slate-500 dark:text-slate-400',
+          ].join(' ')}
+        >
+          <Minimize2 className="w-4 h-4" />
+          <span>Compress</span>
+        </button>
+
+        {/* Centered Camera Scanner FAB */}
+        <div className="flex justify-center">
+          <button
+            type="button"
+            onClick={() => navigateToTool('scan')}
+            aria-label="Open Camera Scanner"
+            className={[
+              '-mt-6 w-12 h-12 rounded-2xl flex items-center justify-center shadow-lg transition-transform active:scale-95 cursor-pointer',
+              activeTool === 'scan'
+                ? 'bg-blue-700 text-white ring-4 ring-blue-500/25'
+                : 'bg-blue-600 hover:bg-blue-700 text-white ring-4 ring-white dark:ring-slate-900',
+            ].join(' ')}
+          >
+            <Camera className="w-5 h-5" />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => navigateToTool('merge-split')}
+          className={[
+            'flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1 text-[10px] font-medium cursor-pointer',
+            activeTool === 'merge-split'
+              ? 'text-blue-600 dark:text-blue-400'
+              : 'text-slate-500 dark:text-slate-400',
+          ].join(' ')}
+        >
+          <Scissors className="w-4 h-4" />
+          <span>Merge</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMobileDrawerOpen(true)}
+          className="flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1 text-[10px] font-medium text-slate-500 dark:text-slate-400 cursor-pointer"
+        >
+          <LayoutGrid className="w-4 h-4" />
+          <span>Tools</span>
+        </button>
+      </nav>
+
+      {/* Command Palette & Toasts */}
+      <CommandPalette
+        open={commandPaletteOpen}
+        activeTool={activeTool}
+        onClose={() => setCommandPaletteOpen(false)}
+        onSelectTool={(toolId, files) => navigateToTool(toolId, files)}
+      />
+
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }
