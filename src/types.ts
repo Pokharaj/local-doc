@@ -1,4 +1,4 @@
-export type ToolId = 'scan' | 'images' | 'office' | 'compress';
+export type ToolId = 'scan' | 'images' | 'office' | 'pdf' | 'compress' | 'security';
 
 export interface ChainedPdfPayload {
   id: string;

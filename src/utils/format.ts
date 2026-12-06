@@ -25,7 +25,10 @@ export function sanitizePdfFilename(raw: string, fallback = 'document'): string 
 export function replaceExtension(filename: string, newExt: string): string {
   const dotIdx = filename.lastIndexOf('.');
   const base = dotIdx > 0 ? filename.slice(0, dotIdx) : filename;
-  const cleanExt = newExt.startsWith('.') ? newExt : `.${newExt}`;
+  const cleanExt =
+    newExt.startsWith('.') || newExt.startsWith('-') || newExt.startsWith('_')
+      ? newExt
+      : `.${newExt}`;
   return `${base}${cleanExt}`;
 }
 

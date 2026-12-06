@@ -3,6 +3,8 @@ import {
   Camera,
   FileText,
   Images,
+  KeyRound,
+  Layers,
   Lock,
   Minimize2,
   Moon,
@@ -13,7 +15,9 @@ import { createUid } from './utils/format';
 import { ScannerTool } from './components/ScannerTool';
 import { ImagesToPdfTool } from './components/ImagesToPdfTool';
 import { OfficeToPdfTool } from './components/OfficeToPdfTool';
+import { PdfToolsPanel } from './components/PdfToolsPanel';
 import { CompressorTool } from './components/CompressorTool';
+import { PdfSecurityTool } from './components/PdfSecurityTool';
 
 const TOOLS: Array<{
   id: ToolId;
@@ -46,12 +50,27 @@ const TOOLS: Array<{
     icon: FileText,
   },
   {
+    id: 'pdf',
+    label: 'PDF Tools',
+    shortLabel: 'PDF Tools',
+    description: 'Merge, split, rotate, delete, extract pages, and add watermarks',
+    icon: Layers,
+  },
+  {
     id: 'compress',
     label: 'Compress',
     mediumLabel: 'Compress',
     shortLabel: 'Compress',
     description: 'Shrink image and PDF file sizes with presets & comparison',
     icon: Minimize2,
+  },
+  {
+    id: 'security',
+    label: 'Lock / Unlock PDF',
+    mediumLabel: 'Lock / Unlock',
+    shortLabel: 'Protect',
+    description: 'Password-encrypt (AES-256) or decrypt PDFs locally',
+    icon: KeyRound,
   },
 ];
 
@@ -135,7 +154,7 @@ export function App() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 pb-3 pt-1">
           <nav
             aria-label="Document tools"
-            className="grid grid-cols-4 gap-1 sm:gap-2 rounded-2xl bg-slate-100 dark:bg-slate-950 p-1 sm:p-1.5 border border-slate-200/80 dark:border-slate-800"
+            className="grid grid-cols-3 sm:grid-cols-6 gap-1 sm:gap-1.5 rounded-2xl bg-slate-100 dark:bg-slate-950 p-1 sm:p-1.5 border border-slate-200/80 dark:border-slate-800"
           >
             {TOOLS.map((tool) => {
               const Icon = tool.icon;
@@ -146,16 +165,16 @@ export function App() {
                   type="button"
                   onClick={() => setActiveTool(tool.id)}
                   className={[
-                    'flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 rounded-xl px-1 sm:px-2.5 py-2 sm:py-2.5 text-[11px] sm:text-sm leading-tight font-semibold transition-all cursor-pointer min-w-0',
+                    'flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 rounded-xl px-1.5 sm:px-2.5 py-2 sm:py-2.5 text-[11px] sm:text-sm leading-tight font-semibold transition-all cursor-pointer min-w-0',
                     isActive
                       ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-white/50 dark:hover:bg-slate-900/50',
                   ].join(' ')}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
-                  <span className="hidden md:inline truncate">{tool.label}</span>
-                  <span className="hidden sm:inline md:hidden truncate">
-                    {tool.mediumLabel ?? tool.label}
+                  <span className="hidden xl:inline truncate">{tool.label}</span>
+                  <span className="hidden sm:inline xl:hidden truncate">
+                    {tool.shortLabel}
                   </span>
                   <span className="sm:hidden whitespace-nowrap">{tool.shortLabel}</span>
                 </button>
@@ -200,10 +219,22 @@ export function App() {
           />
         </section>
 
+        <section className={activeTool === 'pdf' ? 'block' : 'hidden'}>
+          <PdfToolsPanel
+            onSendPdfToCompress={(file) => handleSendPdfToCompress('pdf', file)}
+          />
+        </section>
+
         <section className={activeTool === 'compress' ? 'block' : 'hidden'}>
           <CompressorTool
             chainedPdf={chainedPdf}
             onConsumeChainedPdf={() => setChainedPdf(null)}
+          />
+        </section>
+
+        <section className={activeTool === 'security' ? 'block' : 'hidden'}>
+          <PdfSecurityTool
+            onSendPdfToCompress={(file) => handleSendPdfToCompress('security', file)}
           />
         </section>
       </main>

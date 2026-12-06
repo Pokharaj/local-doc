@@ -194,8 +194,16 @@ export const ScannerTool: React.FC<ScannerToolProps> = ({ onSendPdfToCompress })
     const files = Array.from(e.target.files ?? []);
     e.target.value = '';
     for (const file of files) {
-      const dataUrl = await fileToDataUrl(file);
-      await addCapturedDataUrl(dataUrl);
+      if (!file.type.startsWith('image/')) {
+        setCameraError(`"${file.name}" is not an image file.`);
+        continue;
+      }
+      try {
+        const dataUrl = await fileToDataUrl(file);
+        await addCapturedDataUrl(dataUrl);
+      } catch {
+        setCameraError(`Failed to load "${file.name}" as an image.`);
+      }
     }
   };
 

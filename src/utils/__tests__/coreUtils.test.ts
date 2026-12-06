@@ -29,6 +29,7 @@ describe('format utilities', () => {
     expect(sanitizePdfFilename('my:report/2026.pdf')).toBe('my-report-2026.pdf');
     expect(sanitizePdfFilename('   ', 'fallback')).toBe('fallback.pdf');
     expect(replaceExtension('deck.pptx', '.pdf')).toBe('deck.pdf');
+    expect(replaceExtension('sample.pdf', '-locked.pdf')).toBe('sample-locked.pdf');
   });
 });
 

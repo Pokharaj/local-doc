@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@cantoo/pdf-lib": "^2.11.1",
     "docx-preview": "^0.3.7",
     "html2canvas": "^1.4.1",
     "jszip": "^3.10.1",
