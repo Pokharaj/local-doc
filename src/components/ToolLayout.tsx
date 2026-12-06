@@ -117,7 +117,7 @@ export const ToolLayout: React.FC<ToolLayoutProps> = ({
       </div>
 
       {/* Zone 2 & 3: Main Canvas + Right Desktop Inspector */}
-      <div className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 pb-24 lg:pb-8">
+      <div className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 pt-5 pb-32 lg:pb-8">
         {inspector ? (
           <div className="flex flex-col lg:flex-row gap-5 items-start">
             {/* Left/Center Main Canvas */}

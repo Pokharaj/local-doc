@@ -69,7 +69,7 @@ export const SmartDropzoneHome: React.FC<SmartDropzoneHomeProps> = ({
   };
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-9 pb-24 lg:pb-12 space-y-8">
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-6 sm:pt-9 pb-28 lg:pb-12 space-y-8">
       {/* Compact Hero + Smart File-First Dropzone */}
       <section className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">

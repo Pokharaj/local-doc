@@ -3,7 +3,6 @@ import {
   Camera,
   ChevronLeft,
   ChevronRight,
-  FileText,
   Home,
   LayoutGrid,
   Menu,
@@ -14,6 +13,7 @@ import {
   Sun,
   X,
 } from 'lucide-react';
+import localdocLogo from './assets/icon-128.png';
 import { CommandPalette } from './components/CommandPalette';
 import { CompressorTool } from './components/CompressorTool';
 import { ExtractTextTool } from './components/ExtractTextTool';
@@ -273,9 +273,11 @@ export function App() {
             onClick={handleBackHome}
             className="flex items-center gap-2.5 min-w-0 cursor-pointer"
           >
-            <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs shrink-0">
-              <FileText className="w-4 h-4" />
-            </div>
+            <img
+              src={localdocLogo}
+              alt="LocalDoc"
+              className="w-8 h-8 rounded-xl shadow-xs shrink-0 object-cover"
+            />
             {!sidebarCollapsed && (
               <div className="text-left min-w-0">
                 <p className="text-sm font-bold tracking-tight leading-none">
@@ -338,9 +340,11 @@ export function App() {
                 onClick={handleBackHome}
                 className="lg:hidden flex items-center gap-1.5 min-h-[44px] shrink-0 cursor-pointer"
               >
-                <div className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shadow-xs shrink-0">
-                  <FileText className="w-3.5 h-3.5" />
-                </div>
+                <img
+                  src={localdocLogo}
+                  alt="LocalDoc"
+                  className="w-7 h-7 rounded-lg shadow-xs shrink-0 object-cover"
+                />
                 <span className="text-[13px] sm:text-sm font-bold tracking-tight whitespace-nowrap">
                   LocalDoc
                 </span>
@@ -436,9 +440,11 @@ export function App() {
           <aside className="relative z-10 w-72 max-w-[82vw] h-full bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col shadow-2xl">
             <div className="h-14 px-4 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center">
-                  <FileText className="w-3.5 h-3.5" />
-                </div>
+                <img
+                  src={localdocLogo}
+                  alt="LocalDoc"
+                  className="w-7 h-7 rounded-lg shadow-xs shrink-0 object-cover"
+                />
                 <span className="text-sm font-bold">LocalDoc Tools</span>
               </div>
               <button
